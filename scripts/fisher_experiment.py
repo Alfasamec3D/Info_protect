@@ -3,6 +3,7 @@
 The evaluator knows the simulator weights to calculate information. This is NOT
 an attack, and no such information is supplied to any trained model.
 """
+import argparse
 import csv
 import hashlib
 import json
@@ -16,8 +17,11 @@ from scipy.special import log_ndtr
 from puf_attacks.puf import ArbiterPUF, features
 
 ROOT=Path(__file__).resolve().parents[1]
-OUT=ROOT/'results/fisher'
-OUT.mkdir(exist_ok=True)
+parser=argparse.ArgumentParser(description='Fisher-information Monte Carlo experiment')
+parser.add_argument('--output',type=Path,default=ROOT/'results/fisher')
+args=parser.parse_args()
+OUT=args.output
+OUT.mkdir(parents=True,exist_ok=True)
 T,TRIALS,SIGMA=960,2000,.75
 w=ArbiterPUF.random(64,1,2026).weights[0]
 rows=[]

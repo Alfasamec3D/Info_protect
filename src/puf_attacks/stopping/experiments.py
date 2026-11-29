@@ -5,25 +5,41 @@ import hashlib
 import json
 import os
 import platform
-import sys
 import time
 from pathlib import Path
 os.environ.setdefault('OPENBLAS_NUM_THREADS','1')
 os.environ.setdefault('OMP_NUM_THREADS','1')
-ROOT=Path(__file__).resolve().parents[2]
-sys.path.insert(0,str(ROOT/'src'))
 import numpy as np
 import scipy
 from scipy.special import log_ndtr
-from puf_attacks.puf import ArbiterPUF, split_challenges, features
-from method import Probit, BernoulliOracle, acquire
+from ..puf import ArbiterPUF, split_challenges, features
+from .method import Probit, BernoulliOracle, acquire
 
 
 def signature(config):
     h=hashlib.sha256(json.dumps(config,sort_keys=True).encode())
-    for p in [Path(__file__),Path(__file__).with_name('method.py'),ROOT/'src/puf_attacks/puf.py']:
+    for p in [Path(__file__),Path(__file__).with_name('method.py'),Path(__file__).resolve().parents[1]/'puf.py']:
         h.update(p.name.encode());h.update(p.read_bytes())
     return h.hexdigest()
+
+
+def verify_signature(config, recorded):
+    """Accept an exact source hash or a verified relocation of historical code.
+
+    The migration registry binds each historical hash and configuration to the
+    exact migrated source hash. Further code changes invalidate that binding.
+    Historical manifests retain their original provenance.
+    """
+    current = signature(config)
+    if recorded == current:
+        return True
+    migrations = json.loads(Path(__file__).with_name('source_migrations.json').read_text())
+    return any(
+        migration['previous_signature'] == recorded
+        and migration['migrated_signature'] == current
+        and migration['config'] == config
+        for migration in migrations
+    )
 
 
 def run(config_path,out):
@@ -33,7 +49,11 @@ def run(config_path,out):
                   python=platform.python_version(),note='all queries charged; test probabilities evaluator-only')
     path=out/'manifest.json'
     if path.exists():
-        assert json.loads(path.read_text())==manifest,'different source or environment: choose fresh output'
+        recorded = json.loads(path.read_text())
+        compatible_source = verify_signature(config, recorded.get('sha256'))
+        same_environment = all(recorded.get(key) == value for key, value in manifest.items() if key != 'sha256')
+        if not compatible_source or not same_environment:
+            raise ValueError('different source or environment: choose fresh output')
     else:path.write_text(json.dumps(manifest,indent=2)+'\n')
     path=out/'runs.jsonl'
     rows=[json.loads(s) for s in path.read_text().splitlines()] if path.exists() else []

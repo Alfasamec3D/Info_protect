@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from scipy.optimize import check_grad
 from scipy.special import ndtr
-from method import stopped_mean, expected_count, probit_loss, BernoulliOracle, acquire
+from puf_attacks.stopping.method import stopped_mean, expected_count, probit_loss, BernoulliOracle, acquire
 
 
 class StoppingTests(unittest.TestCase):
@@ -68,4 +68,6 @@ class StoppingTests(unittest.TestCase):
         self.assertTrue(np.all(n==3))
         self.assertTrue(np.all(s==3))
 
-if __name__=='__main__':unittest.main()
+
+if __name__ == "__main__":
+    unittest.main()
