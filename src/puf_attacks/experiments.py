@@ -54,22 +54,22 @@ def run_one(config, job, out):
         raise ValueError('positive training size and odd repetitions required')
     # Same instance and disjoint challenge stream across methods/strategies.
     puf = ArbiterPUF.random(config['n'], k, seed=seed)
-    max_count = max(config['budgets'])-validation_queries
-    pool, val, test = split_challenges(config['n'],
-                                     [max_count, validation_queries, config['test_size']],
-                                     seed+100_000)
+    pool_size = max(config['budgets']) - validation_queries
+    sizes = [pool_size, validation_queries, config['test_size']]
+    pool, val, test = split_challenges(config['n'], sizes, seed + 100_000)
     train = pool[:count]
     observed = puf.response(train, noise, repeats, np.random.default_rng(seed+200_000))
-    y = np.mean((observed+1)/2, axis=1)
+    train_labels = np.mean(observed == 1, axis=1)
     if job['target'] == 'majority':
-        y = (y > .5).astype(float)
-    val_y = (puf.response(val, noise, 1, np.random.default_rng(seed+300_000))[:, 0]+1)/2
+        train_labels = (train_labels > 0.5).astype(float)
+    val_responses = puf.response(val, noise, rng=np.random.default_rng(seed + 300_000))
+    val_labels = (val_responses[:, 0] == 1).astype(float)
     clean = puf.response(test)[:, 0]
     p = puf.probability_positive(test, noise)
     model = Attack(job['model'], k, seed+400_000, epochs=config['epochs'],
                    restarts=config['restarts'], width=config['width'])
     fit_start = time.perf_counter()
-    model.fit(train, y, val, val_y)
+    model.fit(train, train_labels, val, val_labels)
     fit_seconds = time.perf_counter()-fit_start
     key = hashlib.sha256(json.dumps(job, sort_keys=True).encode()).hexdigest()[:20]
     model.save(out/'models'/f'{key}.npz')

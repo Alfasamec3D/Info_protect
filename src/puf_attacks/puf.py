@@ -46,22 +46,22 @@ class ArbiterPUF:
     def response(self, c, noise=0., repeats=1, rng=None):
         if noise < 0 or repeats < 1:
             raise ValueError("noise >= 0 and repeats >= 1 required")
-        m = self.margins(c)
-        z = np.broadcast_to(m[:, None, :], (len(c), repeats, len(self.weights)))
+        margins = self.margins(c)
+        readings = np.broadcast_to(margins[:, None, :], (len(c), repeats, len(self.weights)))
         if noise:
             if rng is None:
                 raise ValueError("noisy evaluation needs an explicit random generator")
-            z = z + rng.normal(scale=noise, size=z.shape)
-        return np.prod(np.where(z >= 0, 1, -1), axis=2).astype(np.int8)
+            readings = readings + rng.normal(scale=noise, size=readings.shape)
+        return np.prod(np.where(readings >= 0, 1, -1), axis=2).astype(np.int8)
 
     def probability_positive(self, c, noise):
         """Exact noisy output probability; evaluator-only, never given to attacks."""
-        m = self.margins(c)
         if noise == 0:
-            return (np.prod(np.where(m >= 0, 1, -1), axis=1)+1)/2
+            return (self.response(c)[:, 0] == 1).astype(float)
         if noise < 0:
             raise ValueError("noise must be nonnegative")
-        return (1+np.prod(2*ndtr(m/noise)-1, axis=1))/2
+        mean_chain_sign = 2 * ndtr(self.margins(c) / noise) - 1
+        return (1 + np.prod(mean_chain_sign, axis=1)) / 2
 
 
 def split_challenges(n, sizes, seed):
