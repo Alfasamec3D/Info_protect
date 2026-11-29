@@ -91,9 +91,15 @@ class ModelTests(unittest.TestCase):
 
 class ExperimentTests(unittest.TestCase):
     def test_budget_resume_and_provenance(self):
+        self.check_budget_resume('lr')
+
+    def test_constant_budget_resume_and_provenance(self):
+        self.check_budget_resume('majority')
+
+    def check_budget_resume(self, model):
         from puf_attacks.experiments import run
         config=json.loads(Path('configs/smoke.json').read_text())
-        config.update(chains=[1],models=['lr'],budgets=[301],
+        config.update(chains=[1],models=[model],budgets=[301],
                       strategies=[dict(name='majority_3',repeats=3,target='majority')])
         with tempfile.TemporaryDirectory() as d:
             config_path=Path(d)/'config.json'

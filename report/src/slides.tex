@@ -1,0 +1,230 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage{fontspec,polyglossia}
+\setdefaultlanguage{russian}
+\setmainfont{Liberation Serif}
+\setsansfont{Liberation Sans}
+\usefonttheme{professionalfonts}
+\usepackage{tikz,pgfplots,booktabs,array}
+\usetikzlibrary{arrows.meta,positioning}
+\pgfplotsset{compat=1.17}
+\input{values}
+\definecolor{ink}{HTML}{192F37}
+\definecolor{sea}{HTML}{006F67}
+\definecolor{copper}{HTML}{AE5329}
+\colorlet{rust}{copper}
+\definecolor{mist}{HTML}{D8E9E4}
+\definecolor{paper}{HTML}{FCFBF8}
+\definecolor{soft}{HTML}{52656A}
+\definecolor{line}{HTML}{CED9D5}
+\definecolor{aqua}{HTML}{95DACB}
+\newfontfamily\displayfont{Liberation Serif}
+\setbeamercolor{normal text}{fg=ink,bg=paper}
+\setbeamercolor{structure}{fg=sea}
+\setbeamercolor{frametitle}{fg=ink,bg=paper}
+\setbeamersize{text margin left=.85cm,text margin right=.85cm}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{frametitle}{\vskip.30cm{\fontsize{9}{11}\selectfont\color{sea}\bfseries\insertsectionhead\par}\vskip.095cm{\displayfont\bfseries\fontsize{22.3}{24}\selectfont\insertframetitle\par}\vskip.10cm}
+\setbeamertemplate{footline}{\hbox to \paperwidth{\hskip.85cm\color{soft}\fontsize{7.8}{9}\selectfont МФТИ\quad/\quad Защита информации\hfill\insertframenumber\,/\,\inserttotalframenumber\hskip.85cm}\vskip.27cm}
+\setlength{\parskip}{.21em}
+\newcommand{\lead}[1]{{\fontsize{14.5}{18}\selectfont #1\par}}
+\newcommand{\noteof}[1]{{\small\color{soft}#1\par}}
+\newcommand{\bigval}[1]{{\displayfont\bfseries\fontsize{28}{30}\selectfont\color{sea}#1\par}}
+\newcommand{\take}[1]{\vspace{.15cm}{\color{line}\rule{\linewidth}{.5pt}}\par\vspace{.04cm}{\normalsize\bfseries #1\par}}
+\pgfplotsset{study/.style={axis lines=left,axis line style={soft!60},tick style={soft!65},tick label style={font=\footnotesize},label style={font=\small},grid style={line},legend style={draw=none,fill=none,font=\small},/pgf/number format/use comma}}
+\hypersetup{pdftitle={Предсказуемость и надёжность Arbiter PUF},pdfauthor={Иван Шаверин, Антон Хмельницкий, Максим Рачинский}}
+\begin{document}
+
+{\setbeamercolor{background canvas}{bg=ink}
+\begin{frame}[plain]
+\begin{tikzpicture}[remember picture,overlay,x=1cm,y=1cm]
+\begin{scope}[shift={(current page.south west)}]
+\node[anchor=west,text=aqua,font=\bfseries\small] at (.86,8.02) {МФТИ\quad / \quad ЗАЩИТА ИНФОРМАЦИИ};
+\node[anchor=north west,text=white,align=left,font=\displayfont\bfseries\fontsize{28}{31}\selectfont] at (.81,6.83)
+ {Предсказуемость\\и надёжность\\Arbiter PUF};
+\node[anchor=north west,text=white,align=left,font=\large] at (.85,3.14)
+ {Что меняют шум, повторы\\и переход к следующей сессии};
+\draw[aqua!65,line width=.7pt] (.86,1.75)--(15.07,1.75);
+\node[anchor=west,text=white,font=\small] at (.86,1.18) {Иван Шаверин \enspace·\enspace Антон Хмельницкий \enspace·\enspace Максим Рачинский};
+\node[anchor=east,text=aqua,font=\small] at (15.08,.64) {29 ноября 2026};
+\begin{scope}[shift={(9.13,3.37)}]
+ \draw[aqua,very thick] (0,1.23)--(.6,1.23)--(.98,1.9)--(2.34,1.9)--(2.85,2.45)--(4.02,2.45)--(4.64,1.52);
+ \draw[orange!65,very thick] (0,1.23)--(.6,1.23)--(1,.51)--(1.96,.51)--(2.62,.09)--(3.76,.09)--(4.64,1.03);
+ \draw[white,thick] (4.65,.62) rectangle (5.26,1.92);
+ \draw[white,thick,-{Stealth}] (5.26,1.27)--(5.97,1.27);
+ \node[text=aqua,anchor=west,font=\small] at (.77,2.75) {Два пути сигнала};
+ \node[text=white,anchor=east,font=\small] at (5.94,-.55) {Один бит};
+\end{scope}
+\end{scope}\end{tikzpicture}
+\end{frame}}
+
+\section{ЦЕЛЬ И ЗАДАЧИ}
+\begin{frame}{Цель и три задачи исследования}
+\lead{Определить, когда история измерений позволяет предсказать бит PUF и долю ошибок в будущей сессии.}
+\vspace{.25cm}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{.20\linewidth}>{\raggedright\arraybackslash}p{.72\linewidth}@{}}
+\color{sea}\bfseries Устройство & Сравнить прогноз без истории и с ответами конкретного устройства.\\[.25cm]
+\color{sea}\bfseries Измерение & При равном бюджете сравнить новые входы и повторные чтения.\\[.25cm]
+\color{sea}\bfseries Сессия & Измерить ошибку прогноза при сохранении и смене режима дрейфа.\\
+\end{tabular}
+\end{frame}
+
+\section{МЕТОД}
+\begin{frame}{Что именно проверял стенд}
+\begin{tikzpicture}[x=1cm,y=1cm,>=Stealth,font=\small]
+\node[anchor=west,font=\bfseries,text=sea] at (0,2.62) {Внутри одного экземпляра};
+\draw[thick,ink,->] (.1,1.55)--(1,1.55);
+\draw[sea,very thick] (1,1.55)--(1.55,2.00)--(3.9,2.00)--(4.42,1.73);
+\draw[copper,very thick] (1,1.55)--(1.55,1.05)--(3.9,1.05)--(4.42,1.39);
+\node[draw=ink,fill=mist,minimum width=1.5cm,minimum height=.78cm] at (5.18,1.55) {Арбитр};
+\draw[ink,thick,->] (5.95,1.55)--(6.65,1.55);
+\node[anchor=west] at (6.7,1.55) {0 / 1};
+\node[anchor=west,text=soft] at (.1,.46) {Шум меняет разницу времён прихода.};
+\draw[line] (7.91,.35)--(7.91,2.80);
+\node[anchor=west,font=\bfseries,text=sea] at (8.31,2.62) {Два уровня проверки};
+\node[anchor=west,align=left] at (8.31,1.62) {Новый запрос того же устройства\\$\longrightarrow$ верен ли бит?};
+\node[anchor=west,align=left] at (8.31,.62) {Новая сессия другого устройства\\$\longrightarrow$ какова доля ошибок?};
+\end{tikzpicture}
+\vspace{.24cm}
+\take{Проверка с pypuf: совпали 262\,144 чистых ответа при одинаковых весах и входах.}
+\end{frame}
+
+\section{РЕЗУЛЬТАТЫ \enspace / \enspace ПРОГНОЗ БИТА}
+\begin{frame}{Что меняет история ответов устройства}
+\begin{columns}[T,onlytextwidth]
+\column{.57\textwidth}
+\begin{tikzpicture}\begin{axis}[study,width=\linewidth,height=4.42cm,xmin=.85,xmax=4.15,ymin=43,ymax=104,
+xtick={1,2,3,4},ytick={50,70,90},ymajorgrids,xlabel={Число цепочек},ylabel={Верные биты, \%},legend style={at={(0.02,.03)},anchor=south west,fill=paper,font=\scriptsize}]
+\addplot[sea,very thick,mark=*] coordinates {\StructuralPoints};\addlegendentry{С учётом числа цепочек}
+\addplot[copper,dashed,thick,mark=square*] coordinates {\LinearPoints};\addlegendentry{Линейная по признакам}
+\end{axis}\end{tikzpicture}
+\column{.40\textwidth}
+{\bfseries Без истории.} В симметричном ансамбле независимых цепочек оба бита равновероятны.\par\vspace{.16cm}
+{\bfseries С историей.} На новых входах того же устройства прогноз может быть точным. Для четырёх цепочек разброс между экземплярами велик.
+\end{columns}
+\noteof{График: чистый тест, бюджет 10\,256 чтений, среднее по пяти устройствам на конструкцию.}
+\end{frame}
+
+\section{РЕЗУЛЬТАТЫ \enspace / \enspace БЮДЖЕТ}
+\begin{frame}{Что дали пять чтений вместо одного}
+\begin{columns}[T,onlytextwidth]
+\column{.51\textwidth}
+{\large\bfseries Один бюджет: 4\,096 чтений}\par
+\noteof{После 256 валидационных чтений остаётся 3\,840.}
+\vspace{.22cm}
+\begin{tabular}{@{}lr@{}}\toprule
+Стратегия & Точность\\\midrule
+3\,840 входов, один бит & \SingleAccuracy\,\%\\
+768 входов, доля единиц & \FractionAccuracy\,\%\\
+768 входов, большинство & \VoteAccuracy\,\%\\\bottomrule
+\end{tabular}
+\column{.44\textwidth}
+\bigval{+2,72 п.п.}
+Доля против большинства при \emph{тех же} пяти наблюдениях.\par
+\vspace{.22cm}
+\bigval{−0,19 п.п.}
+Доля против одного чтения на каждом новом входе.
+\end{columns}
+\take{На 100 устройствах при $\sigma=0{,}75$ разнообразие входов дало наибольшую чистую точность.}
+\end{frame}
+
+\section{РЕЗУЛЬТАТЫ \enspace / \enspace ОСТАНОВКА}
+\begin{frame}{Досрочная остановка смещает долю}
+\begin{columns}[T,onlytextwidth]
+\column{.51\textwidth}
+\begin{tikzpicture}\begin{axis}[study,width=\linewidth,height=4.5cm,xmin=0,xmax=1,ymin=-9,ymax=9,
+ xtick={0,.5,1},ytick={-8,0,8},ymajorgrids,xlabel={Истинная вероятность единицы},ylabel={Смещение, п.п.},
+ legend style={at={(.02,.97)},anchor=north west,font=\scriptsize}]
+\addplot[sea,very thick,domain=0:1,samples=61] {40*x*(1-x)*(2*x-1)};\addlegendentry{Предел 5}
+\addplot[copper,dashed,very thick,domain=0:1,samples=61] {80*x*(1-x)*(2*x-1)};\addlegendentry{Предел 15}
+\end{axis}\end{tikzpicture}
+\column{.45\textwidth}
+Первые три бита совпали — серия закончена. Иначе чтения продолжаются до 5 или 15.\par\vspace{.25cm}
+\bigval{0,80 $\to$ 0,8768}
+Истинная вероятность и ожидаемая доля единиц при пределе 15.
+\end{columns}
+\take{Крайние доли 0 и 1 чаще получаются из коротких серий.}
+\end{frame}
+
+\section{РЕЗУЛЬТАТЫ \enspace / \enspace ОЦЕНКА ВЕРОЯТНОСТИ}
+\begin{frame}{У каждой доли есть свой знаменатель}
+\begin{columns}[T,onlytextwidth]
+\column{.57\textwidth}
+\begin{tikzpicture}\begin{axis}[study,width=.89\linewidth,height=4.48cm,xmin=-6.15,xmax=.40,ymin=.48,ymax=4.55,
+ ytick={1,2,3,4},yticklabels={{0,75 / 16\,384},{0,75 / 4\,096},{0,25 / 16\,384},{0,25 / 4\,096}},
+ xtick={-6,-4,-2,0},xmajorgrids,xlabel={Разность MSE $\times\,1\,000$}]
+\draw[soft,densely dotted] (axis cs:0,.5)--(axis cs:0,4.55);
+\addplot[only marks,sea,mark=*,mark options={fill=sea},error bars/.cd,x dir=both,x explicit] coordinates {\ForestFive};
+\addplot[only marks,copper,mark=square*,mark options={fill=copper},error bars/.cd,x dir=both,x explicit] coordinates {\ForestFifteen};
+\end{axis}\end{tikzpicture}
+\column{.40\textwidth}
+\bigval{\EffectRange\,\%}
+Снижение средней квадратичной ошибки (MSE) после учёта числа чтений.\par\vspace{.22cm}
+Все восемь парных интервалов лежат левее нуля после поправки Бонферрони.
+\end{columns}
+\noteof{100 устройств. В строках указаны шум и бюджет. Круг — предел 5, квадрат — 15.}
+\end{frame}
+
+\section{РЕЗУЛЬТАТЫ \enspace / \enspace РАЗБРОС ИНФОРМАЦИИ}
+\begin{frame}{Повторы увеличивают разброс информации}
+\begin{columns}[T,onlytextwidth]
+\column{.50\textwidth}
+\begin{tikzpicture}\begin{axis}[study,width=\linewidth,height=4.36cm,ymin=0,ymax=6,xmin=.6,xmax=5.6,
+ xtick={1,3,5},ytick={0,2,4,6},ymajorgrids,xlabel={Чтений на вход},ylabel={Отношение дисперсий},
+ legend style={at={(.03,.95)},anchor=north west,font=\scriptsize}]
+\addplot[soft,dashed,thick] coordinates {(1,1)(3,3)(5,5)};\addlegendentry{Теория}
+\addplot[only marks,mark=*,mark size=3pt,sea] coordinates {(1,1)(3,3.2058)(5,4.8399)};\addlegendentry{Наборы запросов}
+\end{axis}\end{tikzpicture}
+\column{.46\textwidth}
+\bigval{6\,000 наборов}
+На каждый набор пришлось ровно 960 чтений. Средняя информация оставалась близкой при 1, 3 и 5 повторах.\par\vspace{.16cm}
+При пяти повторах дисперсия между наборами выросла в \textbf{\RatioFive{} раза}.
+\end{columns}
+\noteof{Один элемент информации Фишера для фиксированного виртуального экземпляра.}
+\end{frame}
+
+\section{РЕЗУЛЬТАТЫ \enspace / \enspace СМЕНА СЕССИИ}
+\begin{frame}{Прогноз ошибок следующей сессии}
+\begin{columns}[T,onlytextwidth]
+\column{.59\textwidth}
+\begin{tikzpicture}\begin{axis}[study,width=\linewidth,height=4.5cm,
+ ybar,bar width=7pt,xmin=.45,xmax=3.55,ymin=0,ymax=9.8,xtick={1,2,3},
+ xticklabels={Без дрейфа,Устойчивый,Изменчивый},ytick={0,2,4,6,8},ymajorgrids,
+ ylabel={MAE, п.п.},legend style={at={(.015,.99)},anchor=north west,font=\scriptsize}]
+\addplot[fill=soft!65,draw=none] coordinates {\CurrentForecast};\addlegendentry{Текущий BER}
+\addplot[fill=sea,draw=none] coordinates {\RidgeForecast};\addlegendentry{Ridge}
+\addplot[fill=copper!75,draw=none] coordinates {\BoostForecast};\addlegendentry{Бустинг}
+\end{axis}\end{tikzpicture}
+\column{.38\textwidth}
+\bigval{2,36 п.п.}
+Выигрыш Ridge при изменчивом дрейфе. Независимый повтор дал \textbf{2,27 п.п.}\par\vspace{.18cm}
+При устойчивом дрейфе интервал выигрыша включал ноль.
+\end{columns}
+\noteof{BER — доля битовых ошибок. На каждый режим приходится 512 тестовых устройств в каждой серии.}
+\end{frame}
+
+\section{ГРАНИЦЫ РЕЗУЛЬТАТА}
+\begin{frame}{Перенос между режимами дрейфа}
+\begin{columns}[T,onlytextwidth]
+\column{.56\textwidth}
+\input{transfer}
+\noteof{Выигрыш Ridge по MAE, п.п. Зелёный цвет — ошибка меньше, оранжевый — больше.}
+\column{.40\textwidth}
+{\bfseries Изменчивый дрейф $\to$ без дрейфа}\par\vspace{.18cm}
+\bigval{12,87 п.п.}
+Ошибка перенесённой модели.\par\vspace{.12cm}
+\bigval{0,74 п.п.}
+Ошибка правила «завтра как сегодня».
+\end{columns}
+\take{Тест на новых устройствах не заменяет проверку в новых условиях.}
+\end{frame}
+
+\section{ИТОГИ}
+\begin{frame}{Ответы на три задачи}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{.20\linewidth}>{\raggedright\arraybackslash}p{.71\linewidth}@{}}
+\color{sea}\bfseries Устройство & В симметричном ансамбле без истории шанс равен 50\,\%. При известной истории точность зависела от числа цепочек и бюджета.\\[.22cm]
+\color{sea}\bfseries Измерение & Сохранение доли полезнее голосования на тех же ответах. При досрочной остановке важна и длина серии.\\[.22cm]
+\color{sea}\bfseries Сессия & Прогноз BER улучшился при изменчивом дрейфе в обеих сериях. После смены режима преимущество исчезло.\\
+\end{tabular}
+\take{Результаты относятся к симуляции. Аппаратная проверка требует независимых устройств и разнесённых во времени сессий.}
+\end{frame}
+\end{document}

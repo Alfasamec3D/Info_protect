@@ -1,4 +1,5 @@
 """Run pre-specified stopped-sampling experiments; secrets stay in evaluator."""
+from collections import defaultdict
 import argparse
 import csv
 import hashlib
@@ -33,11 +34,22 @@ def run(config_path,out):
                   python=platform.python_version(),note='all queries charged; test probabilities evaluator-only')
     path=out/'manifest.json'
     if path.exists():
-        assert json.loads(path.read_text())==manifest,'different source or environment: choose fresh output'
-    else:path.write_text(json.dumps(manifest,indent=2)+'\n')
+        if json.loads(path.read_text()) != manifest:
+            raise ValueError('different source or environment: choose fresh output')
+    elif (out/'runs.jsonl').exists():
+        raise ValueError('journal without provenance: choose fresh output')
+    else:
+        path.write_text(json.dumps(manifest,indent=2)+'\n')
     path=out/'runs.jsonl'
     rows=[json.loads(s) for s in path.read_text().splitlines()] if path.exists() else []
-    completed={(r['seed'],r['sigma'],r['budget'],r['cap']) for r in rows if r['method']=='single'}
+    groups = defaultdict(list)
+    for row in rows:
+        key = tuple(row[k] for k in ('seed', 'sigma', 'budget', 'cap'))
+        groups[key].append(row['method'])
+    for key, methods in groups.items():
+        if sorted(methods) != ['count_likelihood', 'fixed5', 'single', 'unweighted']:
+            raise ValueError(f'incomplete or duplicate journal group {key}: choose fresh output')
+    completed = set(groups)
     for seed in config['seeds']:
         train,test=split_challenges(config['n'],[max(config['budgets']),config['test_size']],seed+1100000)
         x,tx=features(train),features(test)

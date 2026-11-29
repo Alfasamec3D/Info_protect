@@ -1,0 +1,14 @@
+\begin{tikzpicture}[x=1.84cm,y=.64cm,font=\footnotesize\sffamily]
+\node[anchor=west,font=\small\sffamily\bfseries] at (-1.34,3.35) {Обучение};
+\node[anchor=west,font=\small\sffamily\bfseries] at (.04,4.00) {Режим проверки};
+\foreach \x/\labeltext in {0/Без дрейфа,1/Устойчивый,2/Изменчивый}{
+  \node[align=center,font=\scriptsize\sffamily] at (\x+.49,3.35) {\labeltext};
+}
+\foreach \y/\labeltext in {2/Без дрейфа,1/Устойчивый,0/Изменчивый}{
+  \node[anchor=east] at (-.06,\y+.49) {\labeltext};
+}
+\newcommand{\transfercell}[5]{%
+  \path[fill=#4!#5!white] (#1+.015,#2+.025) rectangle (#1+.985,#2+.975);
+  \node[font=\small\sffamily\bfseries,text=ink] at (#1+.50,#2+.50) {#3};}
+\TransferCells
+\end{tikzpicture}

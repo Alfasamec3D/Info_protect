@@ -74,13 +74,16 @@ def run_one(config, job, out):
     key = hashlib.sha256(json.dumps(job, sort_keys=True).encode()).hexdigest()[:20]
     model.save(out/'models'/f'{key}.npz')
     (out/'traces'/f'{key}.json').write_text(json.dumps(model.trace, indent=2))
+    selected = min(model.trace, key=lambda entry: entry['validation_loss'], default=None)
     return {
         **job, 'id': key, 'n': config['n'], 'train_unique':count,
         'queries_used':count*repeats+validation_queries,
         'validation_queries':validation_queries, 'test_size':len(test),
         **evaluate(model, test, clean, p),
         'test_positive_rate':float(np.mean(clean == 1)),
-        'validation_selected_epochs':len(model.trace),
+        'validation_selected_epochs': selected['epoch'] if selected else 0,
+        'selected_restart': selected['restart'] if selected else None,
+        'total_epochs': len(model.trace),
         'optimizer_converged':model.converged,
         'fit_seconds':fit_seconds, 'total_seconds':time.perf_counter()-start,
     }
