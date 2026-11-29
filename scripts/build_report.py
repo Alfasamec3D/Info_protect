@@ -1,308 +1,203 @@
-"""Build the Russian report and defense slides from completed experiments."""
+"""Build one report and one presentation from the complete PUF results."""
+import argparse
 import csv
 import json
 import os
-import textwrap
 from pathlib import Path
+import re
+from string import Template
+import sys
+import tempfile
+import textwrap
 
-os.environ.setdefault('MPLCONFIGDIR','/tmp/puf-matplotlib')
+os.environ.setdefault('MPLCONFIGDIR', '/tmp/puf-matplotlib')
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
+import numpy as np
 
-ROOT=Path(__file__).resolve().parents[1]
-OUT=ROOT/'report'
-OUT.mkdir(exist_ok=True)
-
-
-def load(name,file='summary.csv'):
-    with (ROOT/'results'/name/file).open() as f:
-        return list(csv.DictReader(f))
-
-
-def get(rows,**query):
-    matches=[r for r in rows if all(str(r[k])==str(v) for k,v in query.items())]
-    if len(matches)!=1:
-        raise ValueError((query,len(matches)))
-    return matches[0]
+ROOT = Path(__file__).resolve().parents[1]
+TEMPLATES = Path(__file__).resolve().parent / 'templates'
+sys.path.insert(0, str(ROOT / 'src'))
+from puf_attacks.experiments import mean_ci
+from puf_attacks.stopping.analysis import summarize as summarize_adaptive
+from confirmation import summarize as summarize_confirmation
 
 
-def pct(value):
-    return f'{100*float(value):.2f}%'
+def read_csv(directory, name='runs.csv'):
+    with (directory / name).open() as handle:
+        return list(csv.DictReader(handle))
 
 
-def interval(row,metric='accuracy'):
-    return f"{pct(row[metric])} [{pct(row[metric+'_ci_low'])}; {pct(row[metric+'_ci_high'])}]"
+def percentage(value):
+    return f'{100 * float(value):.2f}%'
 
 
-def wrap(text,width=76):
-    lines=[]
-    for p in text.split('\n'):
-        lines.extend(textwrap.wrap(p,width=width,break_long_words=True,break_on_hyphens=False) or [''])
+def verify_complete(directory, adaptive=False):
+    manifest = json.loads((directory / 'manifest.json').read_text())
+    config = manifest['config']
+    rows = [json.loads(line) for line in (directory / 'runs.jsonl').read_text().splitlines()]
+    if adaptive:
+        expected = len(config['seeds']) * len(config['sigmas']) * len(config['budgets']) * len(config['caps']) * 4
+    else:
+        expected = len(config['seeds']) * len(config['chains']) * len(config['budgets']) * len(config['noise']) * len(config['strategies']) * len(config['models'])
+    if len(rows) != expected:
+        raise ValueError(f'{directory}: expected {expected} results, found {len(rows)}')
+    return rows
+
+
+def context(results):
+    baseline = verify_complete(results / 'baseline')
+    budget = verify_complete(results / 'query_budget')
+    confirmation = verify_complete(results / 'confirmation')
+    stopping = verify_complete(results / 'stopping_confirmatory', adaptive=True)
+    summarize_adaptive(results / 'stopping_confirmatory', verbose=False)
+    confirmation_contrasts = summarize_confirmation(results / 'confirmation')
+    values = dict(baseline_runs=len(baseline), budget_runs=len(budget),
+                  confirmation_runs=len(confirmation), stopping_runs=len(stopping))
+    lines = ['Согласие с чистой функцией PUF при 10000 обучающих CRP и 256 валидационных ответах.']
+    slide = []
+    for chains in sorted({row['k'] for row in baseline}):
+        lines.append(f'\n{chains}-XOR Arbiter PUF')
+        for model in ['majority', 'raw_lr', 'lr', 'xor_lr', 'mlp']:
+            rows = [r for r in baseline if r['k'] == chains and r['budget'] == 10256 and r['model'] == model]
+            if not rows:
+                raise ValueError('The report requires the complete baseline configuration')
+            mean, low, high = mean_ci([r['accuracy'] for r in rows])
+            lines.append(f'{model} — {percentage(mean)}, 95% CI [{percentage(low)}, {percentage(high)}]')
+            if model == 'xor_lr':
+                successes = sum(r['accuracy'] >= .95 for r in rows)
+                lines.append(f'Успешных атак с accuracy ≥95% — {successes} из {len(rows)}.')
+                slide.append(f'{chains}-XOR {percentage(mean)}')
+    values['baseline_table'] = '\n'.join(lines)
+    values['baseline_slide'] = 'Структурная атака при 10000 CRP — ' + ', '.join(slide)
+    groups = {}
+    for row in budget:
+        key = row['noise'], row['budget'], row['strategy']
+        groups.setdefault(key, []).append(row['accuracy'])
+    values['budget_table'] = '\n'.join(
+        f'σ={noise}, B={size}, {strategy} — {percentage(np.mean(accuracy))}'
+        for (noise, size, strategy), accuracy in sorted(groups.items())
+    )
+    values['confirmation_table'] = '\n'.join(
+        f"{r['comparison']} — {100*r['mean']:.3f} п.п., парный интервал "
+        f"[{100*r['low']:.3f}, {100*r['high']:.3f}] п.п. "
+        'Использована поправка Bonferroni на два сравнения по 100 независимым экземплярам.'
+        for r in confirmation_contrasts
+    )
+    contrast = confirmation_contrasts[0]
+    values['confirmation_slide'] = f"100 новых PUF — soft_5 против majority_5, Δ={100*contrast['mean']:.2f} п.п."
+    values['fisher_table'] = '\n'.join(
+        f"r={r['repeats']}, средняя информация {float(r['mean']):.2f}, "
+        f"отношение дисперсий {float(r['variance_ratio']):.2f}, теория {r['predicted_ratio']}."
+        for r in read_csv(results / 'fisher', 'summary.csv')
+    )
+    contrasts = read_csv(results / 'stopping_confirmatory', 'contrasts.csv')
+    means = read_csv(results / 'stopping_confirmatory', 'summary.csv')
+    primary = [r for r in contrasts if r['primary'] == 'True']
+    improvements = []
+    lines = []
+    for row in primary:
+        cell = {r['method']: r for r in means if (r['sigma'], r['budget'], r['cap']) == (row['sigma'], row['budget'], row['cap'])}
+        old = float(cell['unweighted']['probability_mse'])
+        new = float(cell['count_likelihood']['probability_mse'])
+        improvement = 100 * (1 - new / old)
+        improvements.append(improvement)
+        lines.append(f"σ={row['sigma']}, B={row['budget']}, M={row['cap']}\n"
+                     f"MSE {old:.6f} → {new:.6f}, снижение {improvement:.1f}%.\n"
+                     f"Δ={float(row['difference']):.6f}, семейный 95% CI "
+                     f"[{float(row['ci_low']):.6f}, {float(row['ci_high']):.6f}].\n")
+    values['stopping_table'] = '\n'.join(lines)
+    values['stopping_count_slide'] = f"{len({r['seed'] for r in stopping})} экземпляров, {len(primary)} режимов, {len(stopping)} обучений."
+    values['stopping_effect_slide'] = f'Снижение MSE вероятностей относительно unweighted — {min(improvements):.0f}–{max(improvements):.0f}%.'
+    significant = sum(float(r['ci_high']) < 0 for r in primary)
+    values['stopping_significance_slide'] = f'Интервалы ниже нуля в {significant} из {len(primary)} сравнений после Bonferroni.'
+    return values
+
+
+def wrapped(text, width=76):
+    lines = []
+    for paragraph in text.split('\n'):
+        lines.extend(textwrap.wrap(paragraph, width, break_on_hyphens=False) or [''])
     return lines
 
 
-def text_pages(pdf,title,text,page_number):
-    lines=wrap(text)
-    for offset in range(0,len(lines),35):
-        fig=plt.figure(figsize=(8.27,11.69),facecolor='white')
-        fig.text(.09,.94,title if offset==0 else title+' (продолжение)',fontsize=16,weight='bold',va='top')
-        body=fig.text(.09,.875,'\n'.join(lines[offset:offset+35]),fontsize=10.5,linespacing=1.65,va='top')
-        fig.canvas.draw()
-        box=body.get_window_extent(fig.canvas.get_renderer()).transformed(fig.transFigure.inverted())
-        if box.y0 < .08 or box.x1 > .96:
-            raise ValueError(f'text overflow: {title} {box}')
-        if title.startswith('7.') and offset==0:
-            fig.savefig('/tmp/puf-report-preview.png',dpi=100)
-        fig.text(.09,.045,'Реализация атак на PUF • вычислительное исследование',fontsize=8,color='#555555')
-        fig.text(.91,.045,str(page_number),ha='right',fontsize=9)
-        pdf.savefig(fig)
-        plt.close(fig)
-        page_number+=1
-    return page_number
+def check_bounds(figure, element):
+    figure.canvas.draw()
+    bounds = element.get_window_extent(figure.canvas.get_renderer()).transformed(figure.transFigure.inverted())
+    if bounds.x1 > .97 or bounds.y0 < .07:
+        raise ValueError(f'Text exceeds page bounds: {element.get_text()[:80]}')
 
 
-def figure_page(pdf,title,paths,page_number,caption):
-    fig=plt.figure(figsize=(8.27,11.69),facecolor='white')
-    fig.text(.08,.95,title,fontsize=16,weight='bold',va='top')
-    for i,path in enumerate(paths):
-        y=.51 if i==0 else .13
-        ax=fig.add_axes([.06,y,.88,.36])
-        ax.imshow(plt.imread(path))
-        ax.axis('off')
-    fig.text(.08,.075,'\n'.join(wrap(caption,92)),fontsize=9,va='top')
-    fig.text(.92,.035,str(page_number),ha='right',fontsize=9)
-    pdf.savefig(fig)
-    plt.close(fig)
-    return page_number+1
+def report_pages(pdf, sections, results):
+    page = 0
+    for index, section in enumerate(sections):
+        title = section['title'] if index == 0 else f"{index}. {section['title']}"
+        lines = wrapped(section['text'])
+        for offset in range(0, len(lines), 35):
+            figure = plt.figure(figsize=(8.27, 11.69))
+            figure.text(.08, .95, '\n'.join(textwrap.wrap(title, 48)), fontsize=15, weight='bold', va='top')
+            body = figure.text(.08, .85, '\n'.join(lines[offset:offset+35]), fontsize=10.5, va='top', linespacing=1.55)
+            check_bounds(figure, body)
+            page += 1
+            figure.text(.92, .04, str(page), ha='right', fontsize=9)
+            pdf.savefig(figure)
+            plt.close(figure)
+        images = section['figures']
+        for offset in range(0, len(images), 2):
+            figure = plt.figure(figsize=(8.27, 11.69))
+            figure.text(.08, .95, '\n'.join(textwrap.wrap(title, 48)), fontsize=15, weight='bold', va='top')
+            for position, image in enumerate(images[offset:offset+2]):
+                axis = figure.add_axes([.05, .5 - position*.39, .9, .36])
+                axis.imshow(plt.imread(results / image))
+                axis.axis('off')
+            page += 1
+            figure.text(.92, .04, str(page), ha='right', fontsize=9)
+            pdf.savefig(figure)
+            plt.close(figure)
+    return page
 
 
-baseline=load('baseline')
-research=load('query_budget')
-paired=load('query_budget','paired.csv')
-runs=load('baseline','runs.csv')
-for name in ['baseline','query_budget']:
-    a=json.loads((ROOT/'results'/name/'analysis.json').read_text())
-    if a['completed']!=a['expected']:
-        raise ValueError('refusing to publish an incomplete experiment')
-
-sections=[]
-def section(title,text):
-    sections.append((title,text.strip()))
-
-section('Реализация атак на PUF', '''Курсовой проект по дисциплине «Защита информации»
-
-Моделирующие ML-атаки на Arbiter и XOR Arbiter PUF.
-Сравнение распределения бюджета запросов при шуме.
-
-Команда: Иван Шаверин, Антон Хмельницкий, Максим Рачинский.
-Дата подготовки результатов: 23 ноября 2026 года.
-
-Аннотация
-Разработан воспроизводимый программный стенд, включающий аддитивную модель задержек, зашумлённый оракул и пять способов предсказания ответов. Базовый эксперимент включает 300 запусков на пяти независимых экземплярах для каждой конструкции; эксперимент с бюджетом — 450 запусков на десяти экземплярах. Приведены исходные метрики, модели, трассы обучения и конфигурации.
-
-Собственный эксперимент сопоставляет разнообразие запросов с качеством меток: один ответ на новый challenge, большинство из повторов и доля ответов в качестве мягкой метки. Каждый повтор и каждый валидационный ответ учитываются в бюджете.
-
-Работа выполнена на синтетических данных. Она демонстрирует уязвимость рассматриваемых моделей и измеряет поведение выбранных атак. Она не устанавливает стойкость аппаратного PUF и не заявляет мировой научный приоритет предложенного сравнения.''')
-section('1. Задача и связь с литературой', '''Физические различия между изготовленными устройствами могут использоваться для получения индивидуальной зависимости response от challenge. Физическая невозможность изготовить идентичный экземпляр сама по себе не означает невозможности программно предсказывать его ответы.
-
-В моделирующей атаке противник получает CRP и строит вычислимую функцию, приближающую ответы цели на новых challenge. Именно такой подход продемонстрирован Rührmair и соавторами [1]. В настоящей работе рассматриваются задержочные Arbiter PUF и их XOR-композиции, а не все классы PUF.
-
-Нейросетевые атаки на XOR PUF изучались отдельно; Wisiol и соавторы анализируют архитектуры и сравнивают их с логистической регрессией [2]. Поэтому наличие MLP в нашем стенде само по себе не является новым методом. Реализованная здесь MLP с одним скрытым слоем служит ограниченным по ресурсам контрольным вариантом; она не воспроизводит архитектуры и опубликованные точности [2].
-
-Использование повторов, надёжности ответов и majority voting также известно [4]. Данная работа не воспроизводит reliability-based атаку из [4]. Мы сравниваем обучение непосредственно по ответам и их долям при явной цене измерений. Активный выбор challenge, рассмотренный в [3], в эксперименты не включён.
-
-Цель: воспроизвести качественный эффект моделирующей атаки и измерить компромисс между числом уникальных запросов и подавлением шума при фиксированном бюджете. Основной измеряемый результат — согласие предсказателя с чистой функцией цели на независимом тесте.''')
-section('2. Модель PUF и шум', '''Challenge — вектор c длины n=64 со значениями −1 и +1. Соответствие битам: 0 → +1, 1 → −1. При таком кодировании XOR ответов соответствует произведению.
-
-Признаки задаются суффиксными произведениями:
-φ_i(c) = произведение c_j по j от i до n−1; φ_n(c)=1.
-Задержка одной цепочки: Δ(c)=w·φ(c).
-Ответ цепочки: r(c)=+1 при Δ(c)≥0, иначе −1.
-Для k цепочек ответ R(c)=произведение r_l(c).
-
-Веса каждой цепочки независимо генерируются из N(0,1/(n+1)). Это фиксирует приблизительно единичную дисперсию задержки по ансамблю экземпляров. Такой закон распределения — допущение симулятора, а не модель конкретного процесса изготовления.
-
-Физическая интерпретация проверена независимо от функции признаков. Для рекурсии этапов Δ_i=c_i·Δ_(i−1)+a_i·c_i+b_i её развёртывание даёт w_0=a_0, w_i=a_i+b_(i−1), bias=b_(n−1). Тест сравнивает поэтапный расчёт с векторным на случайных параметрах.
-
-При измерении добавляется независимый гауссовский шум ε_l~N(0,σ²) к задержке каждой цепочки. Затем применяется знак и XOR. σ — масштаб задержки, а не вероятность инверсии бита. Повторы независимы при фиксированном challenge и весах. Коррелированный шум, дрейф температуры и систематические ошибки не моделируются.
-
-Пусть Φ — функция распределения стандартного нормального закона. Для σ>0 точная вероятность положительного ответа XOR равна p(c)=[1+произведение(2Φ(Δ_l/σ)−1)]/2. Она применяется только оценщиком; атака не получает задержки, веса или p(c).''')
-section('3. Реализованные атаки', '''Все обучаемые модели получают только challenge и наблюдаемые метки.
-
-majority: постоянный ответ, соответствующий большинству обучающих меток. Это контроль смещения выходов.
-
-raw_lr: логистическая регрессия непосредственно на исходных битах challenge. Проверяет влияние правильного представления входа.
-
-lr: логистическая регрессия на φ(c). Оптимизируется средняя бинарная кросс-энтропия (BCE) с L2=10⁻⁵. Свободный коэффициент линейной модели не штрафуется. Используется L-BFGS-B, максимум 400 итераций.
-
-xor_lr: структурная нелинейная модель p(c)=[1+произведение tanh(v_l·φ(c))]/2. Количество факторов равно публичному k. Факторы моделируют цепочки, но не получают их индивидуальные ответы. Минимизируется BCE с малой численной стабилизацией и L2=10⁻⁵. Это собственная реализация известного принципа использования структуры XOR, не заявка на новую архитектуру.
-
-mlp: 65 входов, один скрытый слой из 32 tanh-нейронов, один сигмоидальный выход. Для xor_lr и mlp используется Adam с шагом 0.01, batch=256, максимум 100 эпох, три перезапуска. Чекпоинт выбирается по минимальной валидационной потере. Ранняя остановка — после 18 эпох без улучшения более 10⁻⁵.
-
-Аналитические градиенты lr, xor_lr и mlp проверены конечными разностями. Отдельный тест подтверждает обучение 2-XOR на малой задаче. Неуспех отдельных нелинейных запусков ожидаем при ограниченных данных и бюджете оптимизации и должен отражаться в результатах.''')
-section('4. Экспериментальный протокол', '''Базовый эксперимент: n=64; k=1,2,3,4; пять независимых экземпляров (seed 11,22,33,44,55); обучающие наборы 1000, 5000 и 10000 CRP; 256 валидационных CRP; 10000 тестовых challenge. Для каждой комбинации запускаются пять методов: всего 300 задач.
-
-Наборы вложены по обучающему размеру. Внутри экземпляра все методы используют одинаковые challenge. Обучающий пул, validation и test состоят из уникальных и непересекающихся challenge. При увеличении бюджета тест не меняется.
-
-Шумовой эксперимент: только k=1; десять новых независимых экземпляров (seed 101–110); полный бюджет B=1024,4096,16384; σ=0,0.25,0.75. Обучение lr для пяти стратегий: single, majority_3, soft_3, majority_5, soft_5. Всего 450 задач.
-
-256 ответов валидации входят в B; они зашумлены тем же σ. При r повторах число уникальных обучающих challenge равно floor((B−256)/r). Остаток меньше r не расходуется. Для majority_r и soft_r используются одни и те же наблюдения. Чистые тренировочные ответы недоступны атаке.
-
-Test используется только после обучения. Его стоимость не входит в бюджет атаки, поскольку это инструмент внешнего оценщика. Наблюдаемые тестовые метрики не используются для выбора эпох или перезапуска. Сравнение архитектур по итоговому тесту носит описательный характер, финальный чемпион с последующей независимой оценкой здесь не выбирается.
-
-Перезапуски имеют общий seed-план; их внутренняя случайность не превращается в дополнительные независимые экземпляры PUF. Результаты агрегируются сначала по экземплярам.''')
-lines=['Средняя accuracy на 10000 новых challenge при 10000 обучающих CRP.','В каждой ячейке среднее по 5 экземплярам; подробные интервалы — summary.csv.','']
-for k in [1,2,3,4]:
-    lines.append(f'{k}-XOR:')
-    for model in ['majority','raw_lr','lr','xor_lr','mlp']:
-        row=get(baseline,k=k,budget=10256,noise=0.0,strategy='single',model=model)
-        lines.append(f'  {model}: {interval(row)}')
-    success=[r for r in runs if int(r['k'])==k and int(r['budget'])==10256 and r['model']=='xor_lr' and float(r['accuracy'])>=.95]
-    lines.append(f'  xor_lr с accuracy ≥95%: {len(success)} из 5 экземпляров.\n')
-section('5. Результаты атак', '\n'.join(lines))
-section('6. Интерпретация базовых результатов', '''Обычный Arbiter PUF моделируется линейным классификатором после преобразования входа. Сравнение raw_lr и lr показывает, что линейность следует понимать в пространстве φ(c), а не в пространстве исходных challenge. Константный классификатор контролирует возможное смещение меток.
-
-Для XOR-композиции произведение пороговых функций в общем случае не является единственным линейным порогом в том же пространстве. Структурная xor_lr использует известное количество цепочек, поэтому представляет собой более сильного атакующего, чем обычная lr.
-
-Среднее качество нелинейной модели необходимо рассматривать вместе с разбросом и долей успешных запусков. При k=4 возможен выход в неудачное решение около случайного угадывания, даже когда на другом экземпляре та же конфигурация обучается успешно. Это ограничение оптимизации в данном протоколе, а не свидетельство стойкости 4-XOR PUF.
-
-Небольшая MLP не является сильнейшей опубликованной нейросетевой атакой. Её слабые результаты при ограничении данных/архитектуры не противоречат [2]. Корректный вывод состоит в том, что структура модели, данные и перезапуски существенно влияют на успешность атаки.
-
-Эксперимент качественно согласуется с литературой о моделируемости Arbiter/XOR PUF [1,2]. Числа из статей здесь не воспроизводятся один к одному: отличаются распределение задержек, модели, размеры наборов, оптимизаторы и критерии остановки.''')
-lines=['Средняя accuracy по 10 экземплярам; каждая стратегия использует один и тот же полный бюджет B.','']
-for noise in [0.0,.25,.75]:
-    lines.append(f'Шум σ={noise}:')
-    for budget in [1024,4096,16384]:
-        parts=[]
-        for strategy in ['single','majority_3','soft_3','majority_5','soft_5']:
-            row=get(research,k=1,budget=budget,noise=noise,strategy=strategy,model='lr')
-            parts.append(f"{strategy}={pct(row['accuracy'])}")
-        lines.append(f'  B={budget}: '+', '.join(parts))
-    lines.append('')
-lines.append('Сравнение soft_5 − majority_5 при B=4096, σ=0.75 рассчитывается отдельно ниже. Интервалы относительно single доступны в paired.csv. Все выводы относятся к выбранному диапазону параметров.')
-section('7. Бюджет запросов и повторные ответы', '\n'.join(lines))
-# Paired soft-versus-majority comparison, independent seeds.
-rr=load('query_budget','runs.csv')
-a={int(r['seed']):float(r['accuracy']) for r in rr if r['strategy']=='soft_5' and int(r['budget'])==4096 and float(r['noise'])==.75}
-b={int(r['seed']):float(r['accuracy']) for r in rr if r['strategy']=='majority_5' and int(r['budget'])==4096 and float(r['noise'])==.75}
-from scipy.stats import t
-import numpy as np
-dif=np.array([a[s]-b[s] for s in sorted(a)])
-mean=float(dif.mean()); half=float(t.ppf(.975,len(dif)-1)*dif.std(ddof=1)/np.sqrt(len(dif)))
-section('8. Что показывает собственный эксперимент', f'''При одинаковых наблюдениях мягкая метка сохраняет долю ответов, тогда как majority оставляет лишь один бит. Для BCE существует точное тождество: средняя потеря по r повторным бинарным меткам равна BCE по их среднему значению. Оно проверено отдельным тестом. Доли, следовательно, позволяют компактно обучаться по всем повторам без r-кратного дублирования входов. Это свойство BCE известно и не заявляется новым теоретическим результатом.
-
-В выбранном контрольном сравнении (B=4096, σ=0.75, r=5) soft_5 − majority_5 составляет {100*mean:.2f} процентного пункта; парный 95% t-интервал [{100*(mean-half):.2f}; {100*(mean+half):.2f}] п.п. Это измеренная разность по десяти независимым экземплярам. Контраст выбран для иллюстрации после получения данных и не является заранее зарегистрированной подтверждающей гипотезой.
-
-Даже преимущество soft над majority не означает преимущество повторов над сбором новых challenge. Повторы уменьшают разнообразие входов: при B=1024 для single остаётся 768 challenge, для r=5 — только 153. При нулевом шуме повторы не добавляют информации и служат отрицательным контролем. При ненулевом шуме выигрыш от улучшения меток конкурирует с потерей разнообразия.
-
-Практический итог протокола: нужно учитывать все обращения к устройству и сопоставлять повторные измерения с сильной стратегией сбора новых CRP. Сравнение только по числу уникальных challenge скрывает дополнительную цену повторов.
-
-Собственный вклад — код стенда, явное разделение доступа, проверка градиентов и экспериментальное сравнение стратегий. Представленные данные не устанавливают приоритет новой атаки, научную новизну мирового уровня или выполнение условия бонуса +20 по курсу.''')
-section('9. Статистика, воспроизводимость и проверки', '''Каждая строка runs.jsonl — один экземпляр PUF, одна конфигурация и один метод. summary.csv содержит среднее и 95% Student t-интервал по экземплярам. paired.csv содержит разности стратегий относительно single для одинаковых экземпляров. Независимая единица — PUF, а не каждый из 10000 тестовых битов.
-
-Интервалы по пяти/десяти экземплярам имеют ограниченную надёжность, особенно при бимодальной успешности обучения. Они не ограничиваются искусственно отрезком [0,1], поэтому интервальная оценка среднего может выходить за физические границы accuracy. Поправка на множественные сравнения не применялась; выводы исследовательские. Отдельные интервалы отражают разброс экземпляров, но не полный разброс всех возможных seed обучения и конечного теста.
-
-manifest.json хранит конфигурацию, версии Python/NumPy/SciPy, платформу, git HEAD и SHA-256 фактического кода с конфигурацией. SHA-256 учитывает незакоммиченный исходный код. Каждая модель сохранена в NPZ без pickle; трассы потерь — в JSON. CLI возобновляет завершённые задачи, но запрещает смешивать результаты другой версии кода в той же папке.
-
-Автотесты независимо проверяют рекурсию задержек, кодирование признаков, XOR-композицию, частоту шумовых ответов, отсутствие пересечения challenge, аналитические градиенты, обучение, сериализацию и подсчёт бюджета. scripts/check_results.py проверяет полноту 750 задач, метрики, бюджеты, артефакты и fingerprint.
-
-Измерения времени выполнены на CPU при одном потоке BLAS; они зависят от машины и параллельной нагрузки. optimizer_converged у lr/raw_lr отражает флаг L-BFGS; для Adam оно равно null: критерий математической сходимости не проверяется. Анализ нелинейного обучения следует делать по сохранённым трассам и итоговому качеству.''')
-section('10. Ограничения и выводы', '''Модель задержек не описывает все особенности физического устройства. Нет измерений на FPGA/ASIC, температурных режимов, старения, коррелированного шума и аппаратных побочных каналов. Секретные параметры действительно изолированы от атаки, однако генератор и анализатор написаны в одном проекте; проверка независимой реализацией pypuf и реальными данными осталась за рамками выполненного исследования.
-
-Равномерные независимые веса и шум выбраны явно. Нельзя переносить численные результаты на произвольный PUF или на конкретное устройство. Успех предсказания битов также не равен автоматически успешной имперсонации: последняя зависит от протокола аутентификации, допуска ошибок и ограничений доступа к challenge.
-
-Выполненные эксперименты демонстрируют высокую моделируемость обычного Arbiter PUF и возможность атаковать XOR-композиции при использовании их структуры. Они показывают цену неправильных признаков и ограничений оптимизации. Бюджетное сравнение отделяет качество меток от количества уникальных запросов; сохранение долей ответов может быть лучше majority, но не гарантирует превосходства над сбором новых CRP.
-
-Следующие направления требуют нового исследования: независимая аппаратная проверка, сильные опубликованные нейросетевые конфигурации, несколько моделей шума, отдельная вариация seed оптимизатора, формальная оценка достаточного бюджета и сопоставление с активным выбором challenge. Это будущие работы, а не полученные результаты.
-
-Оценку проекта и соответствие бонусу за научный результат определяет преподаватель. Данная версия готова к воспроизводимому техническому разбору; авторство нового научного метода ей не приписывается.''')
-fisher=load('fisher')
-fisher_lines='\n'.join(f"r={r['repeats']}: средняя информация {float(r['mean']):.2f}, отношение дисперсий {float(r['variance_ratio']):.2f}; теория: {r['predicted_ratio']}." for r in fisher)
-section('Приложение. Информация и цена повторов', f'''Ниже приведён самостоятельный вывод для выбранной вероятностной модели; приоритет нового статистического результата не заявляется.
-
-Пусть σ>0 известно, θ — неизвестные веса одной цепочки, x=φ(c), t=θ·x/σ, p=Φ(t), а g — плотность стандартного нормального закона. Один бинарный ответ имеет информацию Фишера I(c)=g(t)²·xxᵀ/[σ²·p·(1−p)]. Формула получается из score=(y−p)·g(t)x/[σ·p·(1−p)] и E[(y−p)²]=p(1−p).
-
-Рассмотрим T обучающих обращений, T кратно r, и m=T/r независимых равномерных challenge. В каждом блоке один challenge измеряется r раз; шум независим. Условная информация по полным ответам аддитивна: J_r=r·Σ I(c_j).
-
-Следовательно, E[J_r]=T·E[I(c)] и не зависит от r. Для векторизации матрицы: Cov(vec J_r)=rT·Cov(vec I(c)). Поэтому при фиксированном T повторы увеличивают разброс условной информации по случайному дизайну в r раз. Это тождество для данного закона выборки, а не утверждение об оптимальности любого классификатора.
-
-Кроме того, rank(J_r)≤m, так как каждое I(c) имеет ранг не более 1. Если уникальных challenge меньше числа параметров n+1, условная информация не может иметь полный ранг. Из этого не следует невозможность предсказать часть ответов; утверждение относится к локальной идентификации всех параметров без дополнительных ограничений.
-
-Доля ответов является достаточной статистикой r независимых Бернулли-измерений при фиксированном c и сохраняет информацию полных повторов. Majority — детерминированное огрубление наблюдений и в общем случае теряет информацию. Обучение BCE на долях сохраняет среднюю BCE полных ответов, однако логистическая модель может быть неверно специфицирована относительно probit-оракула. Поэтому формулы Фишера не доказывают превосходства soft-BCE или single по конечной accuracy.
-
-Для численной проверки рассчитан J_00 для 2000 независимых дизайнов на каждое r=1,3,5, T=960, n=64, σ=0.75. Веса фиксированы, seed=2026. Секретные параметры используются только оценщиком для расчёта информации, а не атакой.
-
-{fisher_lines}
-
-Отклонения оценок дисперсии от целых отношений связаны с конечным числом случайных дизайнов. Исходные 6000 значений находятся в results/fisher/trials.csv; код scripts/fisher_experiment.py сохраняет отдельный SHA-256 и параметры. Контрольная Monte Carlo-проверка поддерживает выведенные зависимости и не заменяет математический вывод.''')
-section('Литература и материалы', '''[1] Rührmair U., Sehnke F., Sölter J., Dror G., Devadas S., Schmidhuber J. Modeling attacks on physical unclonable functions. ACM CCS, 2010. DOI: 10.1145/1866307.1866335.
-https://dspace.mit.edu/entities/publication/5e912542-bc7a-4b9c-ba4e-918d7bc90f1f
-
-[2] Wisiol N., Thapaliya B., Mursi K. T., Seifert J.-P., Zhuang Y. Neural-Network-Based Modeling Attacks on XOR Arbiter PUFs Revisited. Cryptology ePrint Archive, 2021/555; revised 2022.
-https://eprint.iacr.org/2021/555
-
-[3] Dumoulin V., Rao W., Devroye N. Active learning for fast and slow modeling attacks on Arbiter PUFs. arXiv:2308.13645, 2023.
-https://arxiv.org/abs/2308.13645
-
-[4] Li G., Zhuang Y. A novel reliability attack of Physical Unclonable Functions. arXiv:2405.13147, version 2, 2024.
-https://arxiv.org/abs/2405.13147
-
-[5] pypuf documentation: Arbiter PUFs and Compositions; Multilayer Perceptron Attack. Использована как справка; численная проверка нашей реализации через pypuf не выполнена.
-https://pypuf.readthedocs.io/en/latest/simulation/arbiter_puf.html
-https://pypuf.readthedocs.io/en/latest/attacks/mlp.html
-
-Источники проверены 23 ноября 2026 года. Полные тексты статей не включены в репозиторий. Материалы и исходный код проекта: https://github.com/Alfasamec3D/Info_protect
-
-Подготовка кода и материалов выполнена с помощью ИИ. Индивидуальный фактический вклад участников следует указать перед сдачей после их проверки и доработки проекта. Предварительное распределение: Максим — симуляция и данные, Иван — атаки, Антон — эксперименты. Не следует представлять это предварительное распределение как уже выполненную участниками работу.''')
-(OUT/'report.txt').write_text('\n\n'.join(title+'\n'+'='*60+'\n'+text for title,text in sections)+'\n')
-(OUT/'sections.json').write_text(json.dumps(sections,ensure_ascii=False,indent=2)+'\n')
-with PdfPages(OUT/'report.pdf') as pdf:
-    pdf.infodict().update(Title='Реализация атак на PUF',Author='Info_protect project',Subject='Modeling attacks and query budgets')
-    page=1
-    for i,(title,text) in enumerate(sections):
-        page=text_pages(pdf,title,text,page)
-        if i==5:
-            for ks in [[1,2],[3,4]]:
-                page=figure_page(pdf,'Кривые обучения: базовые атаки',
-                    [ROOT/'results/baseline/figures'/f'k{k}_noise0.0.png' for k in ks],page,
-                    'Полосы: 95% t-интервалы по пяти экземплярам. Бюджет включает 256 валидационных ответов.')
-        if i==8:
-            page=figure_page(pdf,'Повторы при фиксированном бюджете',
-                 [ROOT/'results/query_budget/figures'/f'k1_noise{v}.png' for v in [.25,.75]],page,
-                 'Полосы: 95% t-интервалы по десяти экземплярам. Основная метрика — согласие с чистой функцией.')
-
-slides=[
- ('Реализация атак на PUF',['Arbiter и XOR Arbiter PUF: моделирующие ML-атаки','Иван Шаверин • Антон Хмельницкий • Максим Рачинский','750 выполненных задач; CPU; воспроизводимый код']),
- ('Что проверяем',['Можно ли предсказать новые ответы по известным CRP?','Атакующий получает только challenge и конечные ответы.','Веса, задержки и ответы отдельных цепочек скрыты.','Физическое клонирование не требуется для предсказания.']),
- ('Математическая модель',['φ_i — суффиксное произведение challenge; Δ=w·φ.','Arbiter: знак задержки; XOR: произведение знаков.','Шум N(0, σ²) добавляется к задержкам перед знаком.','σ — не вероятность ошибки бита.']),
- ('Пять способов предсказания',['majority и raw_lr — контроль смещения и признаков.','lr — логистическая регрессия на φ.','xor_lr — произведение tanh с известным числом цепочек.','mlp — один скрытый слой, 32 tanh-нейрона.']),
- ('Качество на 10000 обучающих CRP',[f'{k}-XOR: xor_lr {pct(get(baseline,k=k,budget=10256,noise=0.0,strategy="single",model="xor_lr")["accuracy"])}; '+
-    f'MLP {pct(get(baseline,k=k,budget=10256,noise=0.0,strategy="single",model="mlp")["accuracy"])}' for k in [1,2,3,4]]+
-    ['Среднее по 5 экземплярам; неуспех 4-XOR не доказывает стойкость.']),
- ('Собственный эксперимент: цена повторов',['Полный бюджет B включает validation и все повторы.','Сравнение single, majority_3/5 и soft_3/5.','10 экземпляров; 3 бюджета; 3 уровня шума.','Мягкая метка сохраняет долю положительных ответов.']),
- ('Измеренный результат',[f'B=4096, σ=0.75: soft_5 − majority_5 = {100*mean:.2f} п.п.',
-    f'Парный 95% интервал: [{100*(mean-half):.2f}; {100*(mean+half):.2f}] п.п.',
-    'Повторы уменьшают число уникальных challenge.','Выигрыш над majority не означает выигрыш над single.']),
- ('Почему результат проверяем',['Непересекающиеся train/validation/test.','Выбор эпох и перезапусков только по validation.','Градиенты и рекурсия задержек проверены независимо.','Сохранены конфигурации, модели, трассы, CSV и SHA-256.']),
- ('Почему повторы не дают бесплатной информации',['Для T=rm и J_r=r·ΣI(c_j): E[J_r]=T·E[I(c)].','Cov(vec J_r)=rT·Cov(vec I(c)); rank(J_r)≤m.','Проверено Monte Carlo на 6000 случайных дизайнах.','Это не доказательство универсального превосходства single.']),
- ('Что можно и нельзя заключить',['Arbiter моделируется; XOR требует более подходящей атаки.','Учёт цены запросов меняет сравнение стратегий.','Эксперимент синтетический, без FPGA и физических измерений.','Новизна метода и максимальная оценка не установлены.']),
- ('Демонстрация и источники',['python -m unittest discover -s tests -v','puf-attacks run --config configs/smoke.json --output results/smoke','puf-attacks summarize results/smoke','Rührmair et al. 2010; Wisiol et al. 2021/555; Li, Zhuang 2024.'])]
-with PdfPages(OUT/'slides.pdf') as pdf:
-    for idx,(title,bullets) in enumerate(slides,1):
-        fig=plt.figure(figsize=(13.33,7.5),facecolor='#101b2c')
-        fig.text(.065,.86,title,color='white',fontsize=25,weight='bold')
-        y=.69
+def presentation_pages(pdf, slides):
+    for number, (title, bullets) in enumerate(slides, 1):
+        figure = plt.figure(figsize=(13.33, 7.5), facecolor='#101b2c')
+        figure.text(.06, .91, '\n'.join(textwrap.wrap(title, 62)), fontsize=23, color='white', weight='bold', va='top')
+        y = .72
         for bullet in bullets:
-            lines=textwrap.wrap('• '+bullet,90)
-            fig.text(.07,y,'\n'.join(lines),color='#e0e8ef',fontsize=17,va='top',linespacing=1.5)
-            y-=.12*max(1,len(lines))
-        fig.text(.07,.055,'PUF modeling attacks • Info_protect',color='#85bfc7',fontsize=10)
-        fig.text(.93,.055,f'{idx}/{len(slides)}',ha='right',color='#85bfc7',fontsize=10)
-        if idx==7:
-            fig.savefig('/tmp/puf-slide-preview.png',dpi=100)
-        pdf.savefig(fig)
-        plt.close(fig)
-(OUT/'slides.txt').write_text('\n\n'.join(f'{i}. {title}\n'+'\n'.join(b) for i,(title,b) in enumerate(slides,1))+'\n')
-print(f'Built {OUT}/report.pdf ({page-1} pages) and slides.pdf ({len(slides)} slides)')
+            lines = wrapped('• ' + bullet, 85)
+            body = figure.text(.065, y, '\n'.join(lines), fontsize=17, color='#e0e8ef', va='top', linespacing=1.4)
+            check_bounds(figure, body)
+            y -= .115 * len(lines)
+        figure.text(.94, .04, f'{number}/{len(slides)}', color='white', ha='right')
+        pdf.savefig(figure)
+        plt.close(figure)
+
+
+def build(results, output):
+    values = context(results)
+    sections = json.loads((TEMPLATES / 'report.json').read_text())
+    for section in sections:
+        section['text'] = Template(section['text']).substitute(values)
+    slides = json.loads((TEMPLATES / 'slides.json').read_text())
+    slides = [(title, [Template(line).substitute(values) for line in bullets]) for title, bullets in slides]
+    output.mkdir(parents=True, exist_ok=True)
+    # Finish both documents before replacing the published copies.
+    with tempfile.TemporaryDirectory(prefix='puf-report-', dir=output) as directory:
+        staged = Path(directory)
+        with PdfPages(staged / 'report.pdf') as pdf:
+            pdf.infodict()['Title'] = 'Реализация атак на PUF'
+            pages = report_pages(pdf, sections, results)
+        with PdfPages(staged / 'slides.pdf') as pdf:
+            presentation_pages(pdf, slides)
+        for name in ['report.pdf', 'slides.pdf']:
+            os.replace(staged / name, output / name)
+    print(f'Built {output / "report.pdf"} ({pages} pages) and {output / "slides.pdf"} ({len(slides)} slides)')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Build the unified report and presentation')
+    parser.add_argument('--results', type=Path, default=ROOT / 'results')
+    parser.add_argument('--output', type=Path, default=ROOT / 'report')
+    args = parser.parse_args()
+    build(args.results, args.output)

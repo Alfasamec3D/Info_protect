@@ -14,3 +14,6 @@ puf-attacks = "puf_attacks.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"puf_attacks.stopping" = ["*.json"]
