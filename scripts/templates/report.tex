@@ -1,0 +1,427 @@
+\documentclass[11pt,a4paper]{article}
+\input{common.tex}
+\input{adaptive_plots.tex}
+\usepackage[margin=24mm,bottom=22mm,footskip=12mm]{geometry}
+\usepackage[font=small,labelfont={bf,color=accent},justification=raggedright]{caption}
+\usepackage{microtype}
+\usepackage{placeins}
+\usepackage[colorlinks,allcolors=accent]{hyperref}
+
+\hypersetup{
+  pdftitle={Моделирующие атаки на Arbiter PUF},
+  pdfauthor={Иван Шаверин, Антон Хмельницкий, Максим Рачинский}
+}
+\color{ink}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{.45em plus .1em}
+\clubpenalty=5000
+\widowpenalty=5000
+\setcounter{secnumdepth}{1}
+\setlength{\textfloatsep}{15pt plus 3pt minus 3pt}
+\setlength{\intextsep}{13pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{.85}
+\renewcommand{\bottomfraction}{.65}
+\renewcommand{\textfraction}{.1}
+\setcounter{totalnumber}{4}
+\renewcommand{\arraystretch}{1.14}
+\newcommand{\puffigure}[1]{\includegraphics[width=.48\linewidth]{#1}}
+\newcommand{\pairplots}[4]{%
+  \begin{figure}[htbp]
+    \centering
+    \puffigure{#1}\hfill\puffigure{#2}
+    \caption{#3}\label{#4}
+  \end{figure}%
+}
+
+\begin{document}
+\raggedright
+\raggedbottom
+\setlength{\abovedisplayskip}{8pt plus 2pt minus 2pt}
+\setlength{\belowdisplayskip}{8pt plus 2pt minus 2pt}
+
+{\sffamily\small\color{accent}\bfseries КУРСОВОЙ ПРОЕКТ ПО ЗАЩИТЕ ИНФОРМАЦИИ\par}
+\vspace{.5em}
+{\Huge\bfseries Моделирующие атаки\par на Arbiter PUF\par}
+\vspace{.22em}
+{\Large\color{muted} Бюджет запросов и адаптивные повторы\par}
+\vspace{.6em}
+{\sffamily\small \PUFAuthors\par}
+\vspace{.75em}
+{\color{accent}\hrule height .8pt}
+\vspace{.6em}
+
+\textbf{Аннотация.}
+На симулированных Arbiter и XOR Arbiter PUF изучено влияние архитектуры
+модели и бюджета запросов на предсказание ответов. Для фиксированного
+бюджета сопоставлены новые запросы, голосование и мягкие метки.
+Для адаптивной остановки выведено смещение мягкой метки и показана
+его связь с ошибкой probit-модели. На ${stopping_instances} новых экземплярах
+учёт числа измерений снизил MSE вероятностей на ${stopping_reduction}\,\%
+относительно невзвешенного обучения по тем же данным.
+
+\section{Постановка задачи}
+
+Физически неклонируемая функция (PUF) преобразует запрос в ответ.
+Наблюдатель строит предсказатель по парам запрос–ответ (CRP) и проверяет
+его на новых запросах \cite{ruhrmair}. Веса, задержки и истинные
+вероятности доступны симулятору и внешнему оценщику.
+
+Сравнение охватывает модели для XOR PUF \cite{wisiol} и фиксированные
+повторы \cite{delvaux,li}. Основная метрика здесь — совпадение с чистым
+ответом. На адаптивном этапе, где ответы определяют число повторов,
+оценивается ошибка вероятностей. Активный выбор новых запросов
+\cite{dumoulin} выходит за рамки протокола.
+
+\section{Модель и базовый эксперимент}
+
+В симуляторе \(n=64\), биты \(0,1\) кодируются как \(+1,-1\).
+Для цепочки \(\ell\) признаки, задержка и чистый ответ задаются так
+\begin{align}
+  \phi_i(c) &= \prod_{j=i}^{n-1} c_j,\quad
+  i=0,\ldots,n-1,\qquad \phi_n(c)=1, \\
+  \Delta_\ell(c) &= w_\ell^{\mathsf T}\phi(c),\qquad
+  R(c)=\prod_{\ell=1}^{k}\sign\!\bigl(\Delta_\ell(c)\bigr).
+\end{align}
+В точке нулевой задержки \(\sign(0)=1\).
+Веса независимы с распределением \(\mathcal N(0,1/(n+1))\).
+При измерении к каждой задержке прибавляется независимый шум
+\(\varepsilon_\ell\sim\mathcal N(0,\sigma^2)\).
+Для \(\sigma>0\) вероятность положительного ответа равна
+\begin{equation}
+  p(c)=\Pr(R_{\text{шум}}=1\mid c)
+  =\frac{1+\displaystyle\prod_{\ell=1}^{k}
+      \bigl[2\Phi(\Delta_\ell(c)/\sigma)-1\bigr]}{2}.
+  \label{eq:oracle}
+\end{equation}
+Здесь \(\Phi\) — функция распределения стандартной нормали.
+Тест симулятора сверяет векторную задержку с поэтапной рекурсией
+\(\Delta_i=c_i\Delta_{i-1}+a_i c_i+b_i\). Для этой рекурсии
+\(w_0=a_0\), \(w_i=a_i+b_{i-1}\) при \(1\leq i<n\)
+и \(w_n=b_{n-1}\).
+
+В сравнении участвуют константный прогноз \texttt{majority},
+логистические модели \texttt{raw\_lr} на битах и \texttt{lr} на
+\(\phi(c)\), структурная \texttt{xor\_lr} и MLP с одним скрытым
+слоем из 32 нейронов. В \texttt{xor\_lr} вероятность моделируется как
+\(\bigl[1+\prod_{\ell=1}^{k}\tanh(v_\ell^{\mathsf T}\phi(c))\bigr]/2\).
+Нелинейные модели выбирают чекпоинт и перезапуск по валидационной потере.
+
+Для \(k=1,2,3,4\) использованы ${baseline_instances} независимых экземпляров,
+вложенные обучающие выборки из \(1\,000\), \(5\,000\) и
+\(${baseline_training}\) CRP, ${validation_queries} валидационных
+ответов и \(10\,000\) новых тестовых запросов. Таблица~\ref{tab:baseline}
+показывает результаты на максимальном бюджете, а
+рисунки~\ref{fig:baseline-small} и~\ref{fig:baseline-large} — зависимость
+точности от объёма обучения.
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{Совпадение с чистым ответом при \(${baseline_training}\) обучающих CRP, в процентах.
+  В скобках приведены 95\,\% интервалы Стьюдента по экземплярам.
+  Последний столбец — число запусков \texttt{xor\_lr} с точностью от 95\,\%.}
+  \label{tab:baseline}
+  \begin{tabular}{@{}ccccccc@{}}
+    \toprule
+    \(k\) & \texttt{majority} & \texttt{raw\_lr} & \texttt{lr} &
+      \texttt{xor\_lr} & \texttt{mlp} & Успехи \\
+    \midrule
+    ${baseline_table}
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\pairplots{${plot_baseline_1}}{${plot_baseline_2}}
+  {Точность моделей для Arbiter и 2-XOR Arbiter PUF.}
+  {fig:baseline-small}
+\pairplots{${plot_baseline_3}}{${plot_baseline_4}}
+  {Точность моделей для 3-XOR и 4-XOR Arbiter PUF.}
+  {fig:baseline-large}
+
+Линейная модель показывает высокую точность на одной цепочке после
+преобразования признаков. При нескольких цепочках преимущество получает
+модель с XOR-структурой. Разброс на 4-XOR отражает нестабильность
+оптимизации в выбранной конфигурации. Сопоставление с опубликованными
+атаками качественное, поскольку выборки, архитектуры и ограничения
+оптимизации различаются \cite{ruhrmair,wisiol,pypuf}.
+
+\FloatBarrier
+\section{Фиксированные повторы}
+
+Из бюджета \(B\) вычитают ${validation_queries} валидационных
+ответов. При \(r\) измерениях на запрос обучение использует
+\(\lfloor(B-${validation_queries})/r\rfloor\) различных запросов.
+Стратегия \texttt{single} использует один ответ на запрос. Стратегии
+\texttt{majority} и \texttt{soft} получают одинаковые повторные
+измерения. Первая хранит итог голосования, вторая — долю положительных
+ответов \(\bar y\). Бинарная кросс-энтропия (BCE) линейна по метке,
+поэтому
+\begin{equation}
+  \frac{1}{r}\sum_{t=1}^r \BCE(y_t,q)=\BCE(\bar y,q),
+  \qquad \BCE(y,q)=-y\log q-(1-y)\log(1-q).
+  \label{eq:bce}
+\end{equation}
+В бюджетном сравнении использована модель \texttt{lr}
+на ${budget_instances} экземплярах Arbiter PUF (таблица~\ref{tab:budget}).
+При ненулевом шуме уменьшение ошибки меток конкурирует с потерей
+разнообразия запросов (рисунок~\ref{fig:budget}).
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{Среднее совпадение с чистым ответом при фиксированных повторах, в процентах.}
+  \label{tab:budget}
+  \begin{tabular}{@{}crrrrrr@{}}
+    \toprule
+    \(\sigma\) & \(B\) & \texttt{single} & \texttt{majority\_3} &
+    \texttt{soft\_3} & \texttt{majority\_5} & \texttt{soft\_5} \\
+    \midrule
+    ${budget_table}
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\pairplots{${plot_budget_0_25}}{${plot_budget_0_75}}
+  {Точность при разных бюджетах и шуме \(\sigma=0.25\) и \(0.75\).}
+  {fig:budget}
+
+Независимая проверка на ${confirmation_instances} новых PUF при
+\(B=${confirmation_budget}\) и \(\sigma=${confirmation_noise}\)
+показала преимущество мягких меток перед голосованием.
+Сбор новых запросов дал наибольшую точность в проверенном режиме
+(таблица~\ref{tab:confirmation}).
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{Парные разности точности, в процентных пунктах. Для двух сравнений
+  использованы 95\,\% интервалы с поправкой Бонферрони.}
+  \label{tab:confirmation}
+  \begin{tabular}{@{}lrc@{}}
+    \toprule
+    Сравнение & Разность & Интервал \\
+    \midrule
+    ${confirmation_table}
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection*{Информация Фишера}
+
+Для одной цепочки положим \(x=\phi(c)\),
+\(t=\theta^{\mathsf T}x/\sigma\), \(p=\Phi(t)\),
+где \(g\) — стандартная нормальная плотность, а \(\sigma>0\) известно
+оценщику. Производная логарифма вероятности одного ответа по \(\theta\) равна
+\((y-p)g(t)x/[\sigma p(1-p)]\). Из \(\E[(y-p)^2]=p(1-p)\) следует
+\begin{equation}
+  I(c)=\frac{g(t)^2}{\sigma^2p(1-p)}\,xx^{\mathsf T}.
+\end{equation}
+Пусть \(T\) измерений распределены по \(m=T/r\) независимым запросам
+по \(r\) ответов на каждый. Тогда для условной информации
+\begin{align}
+  J_r &= r\sum_{j=1}^{m}I(c_j), &
+  \E[J_r] &= T\,\E[I(c)], \\
+  \Cov(\operatorname{vec}J_r) &= rT\,\Cov(\operatorname{vec}I(c)), &
+  \rank(J_r) &\leq T/r .
+\end{align}
+При фиксированном \(T\) средняя информация сохраняется, разброс по
+случайному набору запросов растёт в \(r\) раз, а число направлений,
+несущих информацию, ограничено числом запросов. Численная проверка
+использует \(T=960\), \(\sigma=0.75\) и \(2\,000\)
+дизайнов на каждое \(r\) (таблица~\ref{tab:fisher}).
+Точность обученного классификатора зависит также от модели и качества
+оптимизации.
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{Численная проверка для элемента \(J_{00}\). Отношение дисперсий
+  вычислено относительно \(r=1\).}
+  \label{tab:fisher}
+  \begin{tabular}{@{}crrr@{}}
+    \toprule
+    \(r\) & Среднее \(J_{00}\) & Отношение дисперсий & Теория \\
+    \midrule
+    ${fisher_table}
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\FloatBarrier
+\section{Адаптивные повторы}
+
+\subsection*{Смещение мягкой метки}
+
+Для фиксированного запроса пусть \(Y_t\) — независимые ответы
+\(\operatorname{Bernoulli}(p)\) и \(S_j=\sum_{t=1}^jY_t\).
+Правило «3 или \(M\)» останавливается после трёх измерений при
+\(S_3\in\{0,3\}\). В остальных случаях выполняются все \(M\geq3\) измерений.
+При фактической длине \(N\) мягкая метка равна \(Q=S_N/N\).
+\begin{align}
+  \E[Q\mid p]&=p+\left(1-\frac{3}{M}\right)p(1-p)(2p-1),
+    \label{eq:bias}\\
+  \E[N\mid p]&=3+3(M-3)p(1-p).
+\end{align}
+При немедленной остановке вклад в \(\E[Q\mid p]\) равен \(p^3\):
+три единицы дают метку 1, три нуля — 0. Продолжение имеет вероятность
+\(1-p^3-(1-p)^3\) и даёт вклад
+\[
+  \frac{3p-3p^3+(M-3)p\,[1-p^3-(1-p)^3]}{M}.
+\]
+Сумма упрощается до \eqref{eq:bias}. Та же вероятность продолжения
+определяет \(\E[N\mid p]\). Максимум абсолютного смещения равен
+\((1-3/M)/(6\sqrt 3)\) и достигается при \(p=(3\pm\sqrt 3)/6\).
+Например, при \(p=0.8\), \(M=15\) ожидаемая метка равна \(0.8768\).
+Формулу проверили полным перебором остановленных путей для \(M=3,5,7\).
+
+\subsection*{Популяционный риск без учёта числа измерений}
+
+Для одной цепочки \(p(c)=\Phi(z)\), где \(z=\beta^{\mathsf T}\phi(c)\)
+и \(\beta=w/\sigma\). Невзвешенная BCE приравнивает популяционную цель
+к \(\E[Q\mid c]\). На луче \(\theta=\alpha\beta\) производная риска
+\(\mathcal R(\alpha)=\E[\BCE(Q,\Phi(\alpha z))]\) в истинном масштабе
+равна
+\begin{equation}
+  \mathcal R'(1)
+  =-\left(1-\frac{3}{M}\right)
+     \E\bigl[(2\Phi(z)-1)\,g(z)\,z\bigr] < 0
+  \label{eq:risk}
+\end{equation}
+при \(M>3\) и \(\Pr(z\ne0)>0\). Для одного запроса производная
+равна \((p-\E[Q\mid c])g(z)z/[p(1-p)]\).
+Подстановка \eqref{eq:bias} сокращает \(p(1-p)\).
+Знаки \(2\Phi(z)-1\) и \(z\) совпадают, поэтому увеличение масштаба
+из истинной точки уменьшает невзвешенный риск и усиливает уверенность
+модели. Преобразование сохраняет порог \(p=1/2\), поэтому основной
+метрикой выбрана ошибка вероятностей.
+
+\subsection*{Правдоподобие с учётом остановки}
+
+Для допустимой траектории с \(S\) положительными из \(N\) ответов вклад
+в правдоподобие пропорционален \(q_\theta^S(1-q_\theta)^{N-S}\).
+При хранении пары \((S,N)\) коэффициент равен числу допустимых путей
+и от параметра \(\theta\) не зависит. При \(q_i=q_\theta(c_i)\)
+отрицательное логарифмическое правдоподобие с точностью до константы
+имеет вид
+\begin{align}
+  \mathcal L(\theta)
+    &=-\sum_i\bigl[S_i\log q_i+(N_i-S_i)\log(1-q_i)\bigr] \\
+    &=\sum_i N_i\,\BCE(S_i/N_i,q_i).
+  \label{eq:likelihood}
+\end{align}
+Равенство \(\E[S_N-pN\mid c]=0\) следует из условного нулевого
+среднего очередного \(Y_t-p\), если решение продолжать определяется
+предыдущими ответами и \(N\leq M\). Ожидаемый score равен нулю при
+истинном параметре. Смещение оценок на конечной выборке остаётся
+возможным \cite{stopping,whitehead}. При одинаковом \(N_i\) две
+целевые функции пропорциональны. В эксперименте используется
+\(L_2=10^{-6}\) для численной устойчивости.
+
+\section{Независимая проверка адаптивного сбора}
+
+После пилота на пяти экземплярах протокол зафиксирован локально.
+Подтверждающая часть использует ${stopping_instances} новых PUF и
+${stopping_cells} режимов при \(\sigma\in\{0.25,0.75\}\),
+\(B\in\{4\,096,16\,384\}\), \(M\in\{5,15\}\).
+Сравниваются обучение по невзвешенным долям (\texttt{unweighted}),
+правдоподобие по числам измерений (\texttt{count\_likelihood}) и
+контроли \texttt{single}, \texttt{fixed5}. Обе адаптивные модели
+получают одинаковые данные. Перед новой группой резервируется
+\(M\) обращений, поэтому остаток бюджета меньше \(M\). Фактическая
+цена каждой группы записана в результатах.
+
+Первичная метрика — MSE относительно вероятностей из \eqref{eq:oracle}
+на \(10\,000\) новых запросах. Для \texttt{count\_likelihood} MSE
+снизилась на ${stopping_reduction}\,\%. У ${stopping_significant} из
+${stopping_cells} первичных контрастов верхние границы парных интервалов
+после поправки Бонферрони ниже нуля (таблица~\ref{tab:adaptive},
+рисунок~\ref{fig:adaptive}). Точность бинарного предсказания и
+сравнения с \texttt{single}/\texttt{fixed5} опубликованы как вторичные
+результаты.
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{MSE вероятностей для двух методов и семейные 95\,\% интервалы
+  разности «с учётом \(N\) минус без весов». Все MSE и интервалы
+  умножены на \(10^3\).}
+  \label{tab:adaptive}
+  \begin{tabular}{@{}crcrrcr@{}}
+    \toprule
+    \(\sigma\) & \(B\) & \(M\) & Без весов & С учётом \(N\) &
+      Интервал разности & Снижение, \% \\
+    \midrule
+    ${stopping_table}
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \resizebox{.43\linewidth}{!}{\biasplot{.43\linewidth}{43mm}}\hfill
+  \resizebox{.55\linewidth}{!}{\contrastsplot{.55\linewidth}{43mm}}
+  \caption{Слева — смещение мягкой метки. Справа — парные разности
+  MSE по режимам \(\sigma/B/M\) с 95\,\% интервалами.}
+  \label{fig:adaptive}
+\end{figure}
+
+\FloatBarrier
+\section{Ограничения и выводы}
+
+В симуляции структура модели определяет её пригодность для XOR PUF,
+а бюджет измерений связывает надёжность отдельных меток с числом
+различных запросов. При остановке по наблюдаемым ответам обычная мягкая
+метка систематически отдаляется от \(1/2\). В рассмотренной probit-модели
+учёт числа измерений исправляет популяционную цель и улучшает оценку
+вероятностей в подтверждающих экспериментах.
+
+Выводы относятся к синтетическим PUF и независимому шуму. Дрейф,
+корреляция повторов и аппаратные побочные каналы требуют отдельной
+проверки. Работа уточняет смещение для правила «3 или \(M\)» и показывает
+его экспериментальное значение. Мягкие метки, взвешивание и учёт
+остановки известны \cite{delvaux,li,confidence,stopping}. Для работы
+\cite{confidence} проверена аннотация, что ограничивает выводы о
+приоритете.
+
+\paragraph{Воспроизводимость.}
+Сохранены \(${baseline_runs}\) базовых запусков, \(${budget_runs}\) бюджетных,
+\(${confirmation_runs}\) подтверждающих фиксированные повторы и
+\(${stopping_runs}\) обучений для адаптивного этапа. Единица анализа —
+экземпляр PUF. Train, validation (где она используется) и test разделены.
+Тестовые ответы не участвуют в выборе модели. В
+\href{https://github.com/Alfasamec3D/Info_protect}{репозитории проекта}
+есть конфигурации, метрики, хеши и тесты. Общий запуск —
+\texttt{scripts/project.py run}, сборка материалов —
+\texttt{scripts/build\_report.py}.
+
+\paragraph{Вклад авторов.}
+Максим Рачинский — симулятор и данные. Иван Шаверин — модели и обучение.
+Антон Хмельницкий — эксперименты и анализ результатов.
+
+\begin{thebibliography}{9}
+  \small
+  \setlength{\itemsep}{.15em}
+  \setlength{\parsep}{0pt}
+  \bibitem{ruhrmair} U. Rührmair et al. Modeling attacks on physical
+    unclonable functions. ACM CCS, 2010.
+    \href{https://doi.org/10.1145/1866307.1866335}{DOI}.
+  \bibitem{wisiol} N. Wisiol et al. Neural-Network-Based Modeling Attacks
+    on XOR Arbiter PUFs Revisited. \href{https://eprint.iacr.org/2021/555}{IACR ePrint 2021/555}.
+  \bibitem{dumoulin} V. Dumoulin, W. Rao, N. Devroye. Active learning for
+    fast and slow modeling attacks on Arbiter PUFs.
+    \href{https://arxiv.org/abs/2308.13645}{arXiv:2308.13645}, 2023.
+  \bibitem{li} G. Li, Y. Zhuang. A Low-Dimension High-Fidelity Reliability
+    Representation for Reliability-based Machine Learning Modeling of Physical
+    Unclonable Functions. \href{https://arxiv.org/abs/2405.13147v2}{arXiv:2405.13147v2}.
+  \bibitem{pypuf} pypuf. Справка по
+    \href{https://pypuf.readthedocs.io/en/latest/simulation/arbiter_puf.html}{Arbiter PUF}
+    и \href{https://pypuf.readthedocs.io/en/latest/attacks/mlp.html}{MLP-атаке}.
+  \bibitem{delvaux} J. Delvaux, I. Verbauwhede.
+    \href{https://cosicdatabase.esat.kuleuven.be/backend/publications/files/conferencepaper/2344}
+    {Side Channel Modeling Attacks on 65nm Arbiter PUFs Exploiting CMOS Device Noise}.
+  \bibitem{confidence} PUF Side-Channel Modeling Attack Based on Confidence
+    Weighting of Response Repeatability. ITC-Asia, 2026.
+    \href{https://doi.org/10.1109/ITC-Asia71864.2026.11710904}{DOI}.
+  \bibitem{stopping}
+    \href{https://pmc.ncbi.nlm.nih.gov/articles/PMC4861245/}
+    {Properties of Estimators in Exponential Family Settings with Observation-based Stopping Rules}.
+  \bibitem{whitehead} J. Whitehead. On the bias of maximum likelihood
+    estimation following a sequential test. Biometrika 73(3), 573–581, 1986.
+    \href{https://doi.org/10.1093/biomet/73.3.573}{DOI}.
+\end{thebibliography}
+\end{document}

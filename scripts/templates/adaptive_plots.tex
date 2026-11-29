@@ -1,0 +1,54 @@
+\usepackage{pgfplots}
+\pgfplotsset{
+  compat=1.17,
+  puf axis/.style={
+    axis lines*=left,
+    axis line style={muted},
+    tick style={muted},
+    tick label style={font=\scriptsize,text=ink},
+    label style={font=\scriptsize,text=ink},
+    grid style={rulegray,thin},
+  }
+}
+
+\newcommand{\biasplot}[2]{%
+  \begin{tikzpicture}[baseline=(current bounding box.south)]
+    \begin{axis}[
+      puf axis,width=#1,height=#2,
+      xlabel={\(p\)},ylabel={\(\E[Q\mid p]-p\)},
+      xmin=0,xmax=1,ymin=-.085,ymax=.095,
+      xtick={0,.5,1},ytick={-.08,0,.08},
+      scaled ticks=false,ymajorgrids,domain=0:1,samples=41,
+      legend style={font=\scriptsize,draw=none,fill=white,at={(.02,.98)},anchor=north west},
+      legend cell align=left,
+    ]
+      \addplot[accent,thick,dashed] {(1-3/5)*x*(1-x)*(2*x-1)};
+      \addlegendentry{\(M=5\)}
+      \addplot[accent,thick] {(1-3/15)*x*(1-x)*(2*x-1)};
+      \addlegendentry{\(M=15\)}
+    \end{axis}
+  \end{tikzpicture}%
+}
+
+\newcommand{\contrastsplot}[2]{%
+  \begin{tikzpicture}[baseline=(current bounding box.south)]
+    \begin{axis}[
+      puf axis,width=#1,height=#2,
+      xlabel={\(\Delta\mathrm{MSE}\times 10^3\)},ylabel={\(\sigma/B/M\)},
+      ymin=.4,ymax=${stopping_plot_end},y dir=reverse,
+      ytick={1,...,${stopping_cells}},
+      yticklabels={${stopping_plot_labels}},
+      enlarge x limits=.08,xmajorgrids,
+    ]
+      \addplot[muted,dashed] coordinates {(0,.4) (0,${stopping_plot_end})};
+      \addplot[
+        accent,only marks,mark=*,mark size=1.5pt,
+        error bars/.cd,x dir=both,x explicit,
+        error bar style={accent,thick},
+      ] table[x=x,y=y,x error minus=left,x error plus=right,row sep=\\] {
+        x y left right\\
+        ${stopping_plot_rows}
+      };
+    \end{axis}
+  \end{tikzpicture}%
+}

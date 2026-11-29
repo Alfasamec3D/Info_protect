@@ -1,0 +1,204 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\input{common.tex}
+\input{adaptive_plots.tex}
+
+\title{Моделирующие атаки на Arbiter PUF}
+\subtitle{Бюджет запросов и адаптивные повторы}
+\author{\PUFAuthors}
+\date{}
+\setbeamersize{text margin left=9mm,text margin right=9mm}
+\setbeamercolor{normal text}{fg=ink,bg=white}
+\setbeamercolor{structure}{fg=accent}
+\setbeamercolor{frametitle}{fg=ink}
+\setbeamercolor{footline}{fg=muted,bg=white}
+\setbeamerfont{frametitle}{size=\Large,series=\bfseries}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{frametitle}{%
+  \vskip 4mm%
+  \strut\insertframetitle\strut\par
+  \vskip .9mm%
+  {\color{rulegray}\hrule height .35pt}%
+  \vskip 1.5mm%
+}
+\setbeamertemplate{footline}{%
+  \begin{beamercolorbox}[wd=\paperwidth,ht=3ex,dp=2ex,rightskip=9mm]{footline}
+    \hfill\scriptsize\insertframenumber\,/\,\inserttotalframenumber
+  \end{beamercolorbox}%
+}
+\setbeamertemplate{itemize item}{\raise.12ex\hbox{\color{accent}\small\(\bullet\)}}
+\renewcommand{\arraystretch}{1.18}
+\newcommand{\lead}[1]{{\large\bfseries\color{accent}#1\par}\medskip}
+
+\begin{document}
+
+\begin{frame}[plain]
+  \relax
+  {\small\bfseries\color{accent} КУРСОВОЙ ПРОЕКТ ПО ЗАЩИТЕ ИНФОРМАЦИИ\par}
+  \vspace{5mm}
+  {\fontsize{25}{29}\selectfont\bfseries Моделирующие атаки\par на Arbiter PUF\par}
+  \vspace{3mm}
+  {\large\color{muted}\insertsubtitle\par}
+  \vspace{6mm}
+  {\color{accent}\rule{16mm}{.8pt}\par}
+  \vspace{2mm}
+  {\small\PUFAuthors\par}
+\end{frame}
+
+\begin{frame}{Постановка задачи}
+  \lead{Можно ли предсказать ответ на новый запрос?}
+  \begin{itemize}
+    \setlength{\itemsep}{.55em}
+    \item На входе модели — запросы и наблюдаемые ответы PUF (CRP).
+    \item Веса и задержки доступны симулятору и оценщику.
+    \item Бюджет учитывает каждое обращение, включая повтор.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Модель Arbiter PUF}
+  \[
+    \phi_i(c)=\prod_{j=i}^{n-1}c_j,\quad \phi_n(c)=1,
+    \qquad \Delta_\ell(c)=w_\ell^{\mathsf T}\phi(c)
+  \]
+  \[
+    R(c)=\prod_{\ell=1}^{k}\sign\!\bigl(\Delta_\ell(c)\bigr)
+  \]
+  \begin{itemize}
+    \item При чтении гауссовский шум добавляется к задержке до порога.
+    \item Сравниваются константа, логистические модели, \texttt{xor\_lr} и MLP.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Базовое сравнение}
+  \begin{center}
+    \begin{tabular}{@{}crrr@{}}
+      \toprule
+      Цепочки \(k\) & \texttt{lr}, \% & \texttt{xor\_lr}, \% &
+      \texttt{xor\_lr} с точностью \(\geq 95\,\%\) \\
+      \midrule
+      ${baseline_slide}
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \smallskip
+  При \(${baseline_training}\) обучающих CRP структура XOR помогает на
+  2-XOR и 3-XOR. На 4-XOR результат зависит от экземпляра и оптимизации.
+\end{frame}
+
+\begin{frame}{Цена фиксированных повторов}
+  \lead{Больше измерений на запрос — меньше разных запросов}
+  При \(r\) повторах остаётся \(\lfloor(B-${validation_queries})/r\rfloor\)
+  разных входов для обучения.
+
+  \medskip
+  \begin{center}
+    \small
+    \begin{tabular}{@{}lrc@{}}
+      \toprule
+      Сравнение & Разность, п.п. & 95\,\% интервал \\
+      \midrule
+      ${confirmation_table}
+      \bottomrule
+    \end{tabular}
+  \end{center}
+  \smallskip
+  {\small\color{muted}
+    \(${confirmation_instances}\) новых PUF, \(B=${confirmation_budget}\),
+    \(\sigma=${confirmation_noise}\). Интервалы с поправкой Бонферрони.
+  }
+\end{frame}
+
+\begin{frame}{Адаптивный сбор ответов}
+  \lead{Правило «3 или \(M\)»}
+  После первых трёх чтений считаем число положительных ответов \(S_3\).
+  \[
+    N =
+    \begin{cases}
+      3, & S_3\in\{0,3\}, \\
+      M, & S_3\in\{1,2\}.
+    \end{cases}
+    \qquad Q=\frac{S_N}{N}.
+  \]
+  Одинаковые ответы приводят к ранней остановке.
+  Поэтому число измерений связано со значением мягкой метки.
+\end{frame}
+
+\begin{frame}{Смещение мягкой метки}
+  \begin{columns}[c,onlytextwidth]
+    \begin{column}{.52\textwidth}
+      \[
+        \begin{aligned}
+          \E[Q\mid p] &= p+{} \\
+            &\quad \left(1-\frac{3}{M}\right)p(1-p)(2p-1)
+        \end{aligned}
+      \]
+      При \(p=0.8\) и \(M=15\) ожидаемая метка равна \(0.8768\).
+
+      \medskip
+      Невзвешенная BCE подталкивает probit-модель к большей уверенности.
+    \end{column}
+    \begin{column}{.44\textwidth}
+      \centering
+      \resizebox{\linewidth}{!}{\biasplot{\linewidth}{43mm}}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Как учесть число измерений}
+  Для запроса \(i\) сохраняем \(S_i\) положительных ответов из \(N_i\).
+  Модель предсказывает вероятность \(q_i\).
+  \[
+    \begin{aligned}
+      \mathcal L(\theta)
+      &=-\sum_i\bigl[S_i\log q_i+(N_i-S_i)\log(1-q_i)\bigr] \\
+      &=\sum_i N_i\,\BCE\!\left(\frac{S_i}{N_i},q_i\right).
+    \end{aligned}
+  \]
+  Вес \(N_i\) следует из правдоподобия наблюдаемых ответов.
+  При одинаковом числе повторов вес одинаков для всех запросов.
+\end{frame}
+
+\begin{frame}{Проверка на новых экземплярах}
+  \begin{columns}[c,onlytextwidth]
+    \begin{column}{.41\textwidth}
+      {\fontsize{28}{32}\selectfont\bfseries\color{accent}
+        ${stopping_reduction}\,\%\par}
+      \smallskip
+      Снижение MSE вероятностей по сравнению с невзвешенными метками.
+
+      \medskip
+      У ${stopping_significant} из ${stopping_cells} контрастов
+      95\,\% интервалы целиком ниже нуля.
+
+      \medskip
+      {\small\color{muted} ${stopping_instances} новых PUF, 4 метода.}
+    \end{column}
+    \begin{column}{.56\textwidth}
+      \centering
+      \resizebox{\linewidth}{!}{\contrastsplot{\linewidth}{52mm}}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Воспроизводимость}
+  \begin{itemize}
+    \setlength{\itemsep}{.55em}
+    \item Обучающие и тестовые запросы разделены.
+    \item Конфигурации, seed, исходные метрики, хеши и модели сохранены.
+    \item Формулы остановки проверены перебором, градиенты — конечными разностями.
+  \end{itemize}
+  \vspace{3mm}
+  {\small\color{muted}\texttt{python scripts/project.py run --output results/local-project}}
+\end{frame}
+
+\begin{frame}{Выводы}
+  \begin{itemize}
+    \setlength{\itemsep}{.55em}
+    \item Структура XOR существенно влияет на точность предсказания.
+    \item Фиксированные повторы улучшают отдельные метки ценой охвата запросов.
+    \item При адаптивной остановке учёт числа измерений улучшает оценку вероятностей.
+  \end{itemize}
+  \vspace{3mm}
+  {\small\color{muted} Результаты получены на синтетических PUF с независимым шумом.}
+\end{frame}
+
+\end{document}

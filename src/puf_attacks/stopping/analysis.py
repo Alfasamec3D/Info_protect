@@ -16,7 +16,7 @@ from .method import stopped_mean
 from .experiments import verify_signature
 
 
-def summarize(directory, verbose=True):
+def summarize(directory, verbose=True, *, write=True):
     OUT=Path(directory)
     manifest=json.loads((OUT/'manifest.json').read_text())
     config=manifest['config']
@@ -48,6 +48,8 @@ def summarize(directory, verbose=True):
          half=float(t.ppf(1-.05/(2*(len(config['sigmas'])*len(config['budgets'])*len(config['caps']) if primary else 1)),n-1)*delta.std(ddof=1)/np.sqrt(n))
          contrasts.append(dict(sigma=sigma,budget=budget,cap=cap,a=a,b=b,metric=metric,primary=primary,
                                n=n,difference=mean,ci_low=mean-half,ci_high=mean+half))
+    if not write:
+        return means, contrasts
     for name,data in [('contrasts',contrasts),('summary',means)]:
      with (OUT/f'{name}.csv').open('w',newline='') as f:
       writer=csv.DictWriter(f,fieldnames=list(data[0]));writer.writeheader();writer.writerows(data)

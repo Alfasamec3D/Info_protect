@@ -1,0 +1,27 @@
+\usepackage{fontspec}
+\usepackage{amsmath}
+\usepackage{unicode-math}
+\usepackage{babel}
+\babelprovide[main,import]{russian}
+\babelprovide[import]{english}
+\renewcommand{\figurename}{Рисунок}
+\renewcommand{\tablename}{Таблица}
+\setmainfont{DejaVu Serif}
+\setsansfont{DejaVu Sans}
+\setmonofont[Scale=MatchLowercase]{DejaVu Sans Mono}
+\setmathfont{Latin Modern Math}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+
+\definecolor{ink}{HTML}{172433}
+\definecolor{muted}{HTML}{465869}
+\definecolor{accent}{HTML}{00635D}
+\definecolor{rulegray}{HTML}{CEDAD8}
+
+\DeclareMathOperator{\BCE}{BCE}
+\DeclareMathOperator{\Cov}{Cov}
+\DeclareMathOperator{\rank}{rank}
+\DeclareMathOperator{\sign}{sgn}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\PUFAuthors}{Иван Шаверин, Антон Хмельницкий, Максим Рачинский}

@@ -8,7 +8,7 @@ from scipy.stats import t
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def summarize(directory):
+def summarize(directory, *, write=True):
     out = Path(directory)
     rows=[json.loads(x) for x in (out/'runs.jsonl').read_text().splitlines()]
     assert len(rows)==300 and len({r['id'] for r in rows})==300
@@ -21,7 +21,8 @@ def summarize(directory):
      # Bonferroni family-wise 95% intervals for two contrasts.
      half=float(t.ppf(1-.05/(2*2),len(d)-1)*se)
      contrasts.append(dict(comparison=f'{a} - {b}',mean=mean,low=mean-half,high=mean+half,n=len(d)))
-    (out/'confirmation.json').write_text(json.dumps(contrasts,indent=2)+'\n')
+    if write:
+        (out/'confirmation.json').write_text(json.dumps(contrasts,indent=2)+'\n')
     return contrasts
 
 
