@@ -25,17 +25,20 @@ python research/stopping/analyze.py
 
 ## Установка
 
-Python 3.11 или новее:
+Нужен Python 3.11 или новее с поддержкой виртуальных окружений. Выполняйте команды в Bash из корня клонированного репозитория.
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
+
+export OPENBLAS_NUM_THREADS=1
+export OMP_NUM_THREADS=1
 ```
 
-В PowerShell активация: `.venv\Scripts\Activate.ps1`. Для сопоставимых CPU-измерений установите `OPENBLAS_NUM_THREADS=1` и `OMP_NUM_THREADS=1` перед запуском Python. В PowerShell: `$env:OPENBLAS_NUM_THREADS="1"; $env:OMP_NUM_THREADS="1"`.
+Переменные `OPENBLAS_NUM_THREADS` и `OMP_NUM_THREADS` задают один поток для сопоставимых измерений времени на CPU. В новом терминале перед запуском активируй окружение и снова выполни команды `export`.
 
-Если зависимости уже установлены, можно запускать без установки пакета: `PYTHONPATH=src python -m puf_attacks.cli ...` (PowerShell: `$env:PYTHONPATH="src"`).
+Все команды запуска ниже выполняются из корня репозитория с активированным окружением.
 
 ## Проверка и запуск
 
