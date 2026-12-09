@@ -25,10 +25,10 @@ export OMP_NUM_THREADS=1
 
 ### Зависимости для сборки PDF
 
-Для отчёта и слайдов нужны XeLaTeX, Beamer, шрифты DejaVu и Latin Modern Math. На Debian и Ubuntu их можно установить командой
+Отчёт собирается pdfLaTeX с поддержкой русского языка; презентация — XeLaTeX с Beamer, шрифтами DejaVu и Latin Modern Math. На Debian и Ubuntu их можно установить командой
 
 ```bash
-sudo apt install texlive-xetex texlive-latex-extra texlive-lang-cyrillic fonts-dejavu-core fonts-lmodern
+sudo apt install texlive-latex-base texlive-xetex texlive-latex-extra texlive-lang-cyrillic fonts-dejavu-core fonts-lmodern
 ```
 
 ## Полный запуск проекта
@@ -77,7 +77,15 @@ python scripts/build_report.py --results results --output report
 - [Презентация](report/slides.pdf) охватывает все этапы проекта.
 - [Текст выступления и ответы на вопросы](report/defense.txt) следует общей презентации.
 
-Тексты и формулы находятся в `scripts/templates/report.tex` и `scripts/templates/slides.tex`. Числа подставляются из результатов при сборке. Графики адаптивных повторов рисуются средствами LaTeX, для остальных сборщик использует готовые векторные PDF. Для сборки готовых материалов достаточно запустить `python scripts/build_report.py`.
+Тексты и формулы находятся в `scripts/templates/report.tex` и `scripts/templates/slides.tex`. Числа подставляются из результатов при сборке. Отчёт оформлен на A4 шрифтом 12 пт с одинарным интервалом, абзацным отступом 1,25 см и полями 30/15/20/20 мм (слева/справа/сверху/снизу). Включены титульный лист, реферат, содержание, основная часть, заключение и список источников. В презентации графики адаптивных повторов рисуются средствами LaTeX, остальные берутся из готовых PDF. Общая сборка: `python scripts/build_report.py`.
+
+Собрать только отчёт через pdfLaTeX:
+
+```bash
+python scripts/build_report.py --only report
+```
+
+Собрать только презентацию через XeLaTeX: `python scripts/build_report.py --only slides`.
 
 ## Результаты и исследовательский вклад
 
